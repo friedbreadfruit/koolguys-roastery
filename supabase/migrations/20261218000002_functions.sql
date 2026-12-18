@@ -245,8 +245,9 @@ declare
 begin
   v_subtotal := public._check_lines(p->'items', false);
   if p->>'fulfilment' = 'delivery' then
-    v_fee := public.delivery_fee_for(p#>>'{address,postcode}');
-    if v_fee is null then perform public._fail('NO_DELIVERY'); end if;
+    -- the API passes the fee from getDeliveryFee(); the zone table is the fallback
+    v_fee := coalesce((p->>'delivery_fee_sen')::integer, public.delivery_fee_for(p#>>'{address,postcode}'));
+    if v_fee is null or v_fee < 0 then perform public._fail('NO_DELIVERY'); end if;
   end if;
   return jsonb_build_object('subtotal_sen', v_subtotal, 'delivery_fee_sen', v_fee,
                             'total_sen', v_subtotal + v_fee);
