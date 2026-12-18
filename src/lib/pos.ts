@@ -1,0 +1,53 @@
+// Shared code for the staff POS pages.
+import { supabase, el, $ } from './client';
+import { pos as t } from '../content/site';
+
+export interface Staff { name: string; role: 'owner' | 'partner' }
+
+/** Every POS page calls this first. No staff login = back to the login page. */
+export async function requireStaff(): Promise<Staff> {
+  const { data } = await supabase.auth.getSession();
+  if (!data.session) { location.replace('/pos/'); throw new Error('no session'); }
+  const { data: me } = await supabase.rpc('pos_whoami');
+  if (!me) { await supabase.auth.signOut(); location.replace('/pos/?e=notstaff'); throw new Error('not staff'); }
+  const who = $('#pos-who');
+  if (who) who.textContent = `${me.name} (${me.role})`;
+  $('#pos-logout')?.addEventListener('click', async () => { await supabase.auth.signOut(); location.replace('/pos/'); });
+  if (me.role !== 'owner') $('#nav-settings')?.remove();
+  return me as Staff;
+}
+
+/** Calls a pos_* database function. Shows the error text if it fails. */
+export async function call<T = any>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
+  const { data, error } = await supabase.rpc(fn, args);
+  if (error) {
+    const code = /KG:([A-Z_]+)/.exec(error.message)?.[1];
+    const text = code ? `${codeText[code] ?? code}${error.details ? ` (${error.details})` : ''}` : error.message;
+    flash(`${t.error}: ${text}`, true);
+    throw error;
+  }
+  return data as T;
+}
+
+const codeText: Record<string, string> = {
+  INSUFFICIENT_STOCK: 'Not enough stock',
+  NOT_STAFF: 'You are not logged in as staff',
+  NOT_OWNER: 'Only the owner can do this',
+  BAD_STATUS: 'The order status does not permit this',
+  REASON_REQUIRED: 'A reason is required',
+  BAD_QTY: 'The quantity is not valid',
+  BAD_DATE: 'The date is not valid (not in the future)',
+  NOT_ORDERABLE: 'This product has no price',
+  BAD_GRIND: 'Choose a grind',
+  TOO_MANY_BAGS: 'Too many bags in one sale',
+  EMPTY_CART: 'Add a product first',
+  BAD_VALUE: 'The value is not valid',
+  UNKNOWN_SKU: 'Unknown product',
+};
+
+export function flash(text: string, bad = false) {
+  const box = $('#flash');
+  if (!box) return alert(text);
+  box.replaceChildren(el('p', { class: bad ? 'bad' : 'good', role: 'status' }, text));
+  if (!bad) setTimeout(() => box.replaceChildren(), 6000);
+}

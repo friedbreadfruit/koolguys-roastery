@@ -1,0 +1,10 @@
+---
+import Base from '../layouts/Base.astro';
+import { terms as c } from '../content/site';
+---
+<Base title={c.title}>
+  <h1>{c.title}</h1>
+  <p class="muted">{c.updated}</p>
+  {c.sections.map(([h, body]) => (<><h2>{h}</h2><p>{body}</p></>))}
+  <p class="muted"><em>{c.draftNote}</em></p>
+</Base>

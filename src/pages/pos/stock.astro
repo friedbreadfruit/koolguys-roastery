@@ -1,0 +1,85 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+const t = pos.stock;
+---
+<Pos title={t.title}>
+  <div class="table-wrap"><table>
+    <thead><tr><th>SKU</th><th>{t.product}</th><th class="num">{t.price}</th><th class="num">{t.available}</th><th class="num">{t.reserved}</th></tr></thead>
+    <tbody id="overview"></tbody>
+  </table></div>
+
+  <div class="split">
+    <form id="batch">
+      <h2>{t.batchTitle}</h2>
+      <label for="b-sku">{t.product}</label><select id="b-sku" required></select>
+      <label for="b-date">{t.roastDate}</label><input id="b-date" type="date" required />
+      <label for="b-bags">{t.bags}</label><input id="b-bags" type="number" min="1" required inputmode="numeric" />
+      <label for="b-kg">{t.roastedKg}</label><input id="b-kg" type="number" min="0" step="0.01" inputmode="decimal" />
+      <label for="b-lot">{t.greenLot}</label><input id="b-lot" type="text" maxlength="60" />
+      <label for="b-note">{t.note}</label><input id="b-note" type="text" maxlength="200" />
+      <p><button type="submit">{t.addBatch}</button></p>
+    </form>
+    <form id="adjust">
+      <h2>{t.adjustTitle}</h2>
+      <label for="a-sku">{t.product}</label><select id="a-sku" required></select>
+      <label for="a-qty">{t.adjustQty}</label><input id="a-qty" type="number" required inputmode="numeric" />
+      <label for="a-note">{t.adjustReason}</label><input id="a-note" type="text" required maxlength="200" />
+      <p><button type="submit">{t.adjust}</button></p>
+    </form>
+  </div>
+
+  <h2>{t.movements}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Time</th><th>SKU</th><th class="num">Qty</th><th>Reason</th><th>Note</th><th>Staff</th></tr></thead>
+    <tbody id="moves"></tbody>
+  </table></div>
+</Pos>
+
+<script>
+  import { supabase, el, $, show, rm, dateTime } from '../../lib/client';
+  import { requireStaff, call, flash } from '../../lib/pos';
+  import { pos } from '../../content/site';
+  const t = pos.stock;
+  const v = (id: string) => $<HTMLInputElement>(id).value;
+
+  async function load() {
+    const rows = await call<any[]>('pos_stock_overview');
+    show($('#overview'), ...rows.map((p) => el('tr', {},
+      el('td', {}, p.sku), el('td', {}, p.name, p.active ? '' : ' (off)'),
+      el('td', { class: 'num' }, p.price_sen === null ? '–' : rm(p.price_sen)),
+      el('td', { class: 'num' }, el('strong', {}, String(p.available))), el('td', { class: 'num' }, String(p.reserved)))));
+    for (const id of ['#b-sku', '#a-sku']) {
+      const sel = $<HTMLSelectElement>(id), keep = sel.value;
+      show(sel, ...rows.map((p) => el('option', { value: p.sku }, `${p.name} (${p.available})`)));
+      if (keep) sel.value = keep;
+    }
+    const [{ data: moves }, { data: staff }] = await Promise.all([
+      supabase.from('stock_movements').select('*').order('id', { ascending: false }).limit(100),
+      supabase.from('staff').select('user_id, name'),
+    ]);
+    const who = Object.fromEntries((staff ?? []).map((s) => [s.user_id, s.name]));
+    show($('#moves'), ...(moves ?? []).map((m) => el('tr', {},
+      el('td', {}, dateTime(m.created_at)), el('td', {}, m.sku),
+      el('td', { class: 'num' }, (m.qty > 0 ? '+' : '') + m.qty), el('td', {}, m.reason),
+      el('td', {}, m.note ?? ''), el('td', {}, who[m.staff_id] ?? ''))));
+  }
+
+  requireStaff().then(() => {
+    $<HTMLInputElement>('#b-date').value = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
+    load();
+    $('#batch').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await call('pos_add_roast_batch', {
+        p_sku: v('#b-sku'), p_roast_date: v('#b-date'), p_roasted_kg: v('#b-kg') === '' ? null : Number(v('#b-kg')),
+        p_bags_packed: Number(v('#b-bags')), p_green_lot: v('#b-lot'), p_note: v('#b-note'),
+      });
+      flash(t.saved); (e.target as HTMLFormElement).reset(); load();
+    });
+    $('#adjust').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await call('pos_adjust_stock', { p_sku: v('#a-sku'), p_qty: Number(v('#a-qty')), p_note: v('#a-note') });
+      flash(t.saved); (e.target as HTMLFormElement).reset(); load();
+    });
+  });
+</script>

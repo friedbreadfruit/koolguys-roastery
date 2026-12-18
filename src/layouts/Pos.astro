@@ -1,0 +1,28 @@
+---
+import { pos } from '../content/site';
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{title} | {pos.title}</title>
+    <link rel="stylesheet" href="/base.css" />
+  </head>
+  <body class="pos">
+    <header>
+      <strong>{pos.title}</strong>
+      <nav aria-label="POS">
+        <a href="/pos/orders/">{pos.nav.orders}</a>
+        <a href="/pos/sale/">{pos.nav.sale}</a>
+        <a href="/pos/stock/">{pos.nav.stock}</a>
+        <a href="/pos/settings/" id="nav-settings">{pos.nav.settings}</a>
+      </nav>
+      <span><span id="pos-who"></span> <button type="button" id="pos-logout">{pos.nav.logout}</button></span>
+    </header>
+    <div id="flash" aria-live="polite"></div>
+    <main><h1>{title}</h1><slot /></main>
+  </body>
+</html>

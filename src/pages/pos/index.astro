@@ -1,0 +1,51 @@
+---
+import { pos } from '../../content/site';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{pos.login.title} | {pos.title}</title>
+    <link rel="stylesheet" href="/base.css" />
+  </head>
+  <body class="pos">
+    <main>
+      <h1>{pos.login.title}</h1>
+      <form id="login">
+        <label for="email">{pos.login.email}</label>
+        <input id="email" type="email" autocomplete="username" required />
+        <label for="password">{pos.login.password}</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <p id="error" class="bad" role="alert"></p>
+        <p><button type="submit">{pos.login.submit}</button></p>
+      </form>
+    </main>
+    <script>
+      import { supabase, $ } from '../../lib/client';
+      import { pos as t } from '../../content/site';
+
+      const err = $('#error');
+      if (new URLSearchParams(location.search).get('e') === 'notstaff') err.textContent = t.login.notStaff;
+
+      supabase.auth.getSession().then(async ({ data }) => {
+        if (!data.session) return;
+        const { data: me } = await supabase.rpc('pos_whoami');
+        if (me) location.replace('/pos/orders/');
+      });
+
+      $('#login').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        const { error } = await supabase.auth.signInWithPassword({
+          email: $<HTMLInputElement>('#email').value.trim(), password: $<HTMLInputElement>('#password').value,
+        });
+        if (error) { err.textContent = t.login.failed; return; }
+        const { data: me } = await supabase.rpc('pos_whoami');
+        if (!me) { await supabase.auth.signOut(); err.textContent = t.login.notStaff; return; }
+        location.replace('/pos/orders/');
+      });
+    </script>
+  </body>
+</html>

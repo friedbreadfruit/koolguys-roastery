@@ -1,0 +1,64 @@
+---
+import Base from '../layouts/Base.astro';
+import { shop } from '../content/site';
+---
+<Base title={shop.title}>
+  <h1>{shop.title}</h1>
+  <p>{shop.intro}</p>
+  <p id="msg" aria-live="polite"></p>
+  <div id="products" class="cards"><p>{shop.loading}</p></div>
+</Base>
+
+<script>
+  import { supabase, addToCart, getCart, el, $, show, rm } from '../lib/client';
+  import { shop as t } from '../content/site';
+
+  const box = $('#products');
+
+  async function load() {
+    const { data, error } = await supabase.rpc('shop_catalog');
+    if (error || !data) return show(box, el('p', { class: 'bad' }, t.loadError));
+    const grinds: string[] = data.config.grind_options ?? [];
+    const max: number = data.config.max_bags_per_order ?? 12;
+
+    show(box, ...data.products.map((p: any) => {
+      const card = el('article', { class: 'card' },
+        el('h2', {}, p.name),
+        el('p', { class: 'muted' }, t.bag(p.size_g)),
+      );
+      if (p.price_sen === null) {                       // null price = "Coming soon", cannot be ordered
+        card.append(el('p', {}, el('strong', {}, t.comingSoon)));
+        return card;
+      }
+      card.append(el('p', {}, el('strong', {}, rm(p.price_sen))));
+      if (p.available < 1) {
+        card.append(el('p', { class: 'bad' }, t.soldOut));
+        return card;
+      }
+      card.append(el('p', { class: 'muted' }, p.available <= 5 ? t.lowStock(p.available) : t.inStock));
+
+      const id = `p-${p.sku}`;
+      const grind = p.type === 'beans'
+        ? el('select', { id: `${id}-g` }, ...grinds.map((g) => el('option', { value: g }, g)))
+        : null;
+      const qty = el('input', { id: `${id}-q`, type: 'number', min: 1, max: Math.min(p.available, max), value: 1, inputMode: 'numeric' });
+      const form = el('form', {
+        onsubmit: (e: Event) => {
+          e.preventDefault();
+          const inCart = getCart().filter((l) => l.sku === p.sku).reduce((n, l) => n + l.qty, 0);
+          const want = Math.max(1, Math.min(Number(qty.value) || 1, p.available - inCart));
+          if (p.available - inCart < 1) { $('#msg').textContent = t.soldOut; return; }
+          addToCart({ sku: p.sku, qty: want, grind: grind ? grind.value : null });
+          $('#msg').textContent = `${t.added} ${want} x ${p.name}`;
+        },
+      },
+        grind && el('label', { htmlFor: `${id}-g` }, t.grind), grind,
+        el('label', { htmlFor: `${id}-q` }, t.qty), qty,
+        el('p', {}, el('button', { type: 'submit' }, t.add)),
+      );
+      card.append(form);
+      return card;
+    }));
+  }
+  load();
+</script>

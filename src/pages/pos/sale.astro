@@ -1,0 +1,87 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+---
+<Pos title={pos.sale.title}>
+  <div class="split">
+    <section><div id="tiles" class="tiles"></div></section>
+    <section>
+      <h2>{pos.sale.lines}</h2>
+      <div id="lines"><p class="muted">{pos.sale.empty}</p></div>
+      <p>{pos.sale.total}: <strong id="total">RM0.00</strong></p>
+      <fieldset>
+        <legend>{pos.sale.payment}</legend>
+        <label class="inline"><input type="radio" name="pm" value="cash" checked /> {pos.sale.cash}</label>
+        <label class="inline"><input type="radio" name="pm" value="duitnow" /> {pos.sale.duitnow}</label>
+      </fieldset>
+      <label for="ref">{pos.sale.ref}</label>
+      <input id="ref" type="text" maxlength="40" autocomplete="off" />
+      <p class="row">
+        <button type="button" id="submit">{pos.sale.submit}</button>
+        <button type="button" class="secondary" id="clear">{pos.sale.clear}</button>
+      </p>
+    </section>
+  </div>
+</Pos>
+
+<script>
+  import { supabase, el, $, show, rm, orderNo, uuid } from '../../lib/client';
+  import { requireStaff, call, flash } from '../../lib/pos';
+  import { pos } from '../../content/site';
+  const t = pos.sale;
+
+  interface Line { sku: string; name: string; price: number; type: string; qty: number; grind: string | null }
+  let lines: Line[] = [];
+  let grinds: string[] = [];
+  let key = uuid();
+
+  function draw() {
+    $('#total').textContent = rm(lines.reduce((n, l) => n + l.qty * l.price, 0)); // display only; the server calculates the real total
+    if (!lines.length) return show($('#lines'), el('p', { class: 'muted' }, t.empty));
+    show($('#lines'), el('ul', { class: 'plain' }, ...lines.map((l, i) => el('li', { class: 'card' },
+      el('strong', {}, l.name), ` – ${rm(l.price)}`,
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'secondary', 'aria-label': 'Less', onclick: () => { l.qty--; if (l.qty < 1) lines.splice(i, 1); draw(); } }, '−'),
+        el('strong', {}, String(l.qty)),
+        el('button', { type: 'button', class: 'secondary', 'aria-label': 'More', onclick: () => { l.qty++; draw(); } }, '+'),
+        l.type === 'beans' && el('select', { 'aria-label': 'Grind', onchange: (e: Event) => { l.grind = (e.target as HTMLSelectElement).value; } },
+          ...grinds.map((g) => el('option', { value: g, selected: g === l.grind }, g))))))));
+  }
+
+  async function loadTiles() {
+    const rows = await call<any[]>('pos_stock_overview');
+    show($('#tiles'), ...rows.filter((p) => p.active).map((p) =>
+      el('button', {
+        type: 'button', disabled: p.price_sen === null || p.available < 1,
+        onclick: () => {
+          const g = p.type === 'beans' ? grinds[0] ?? null : null;
+          const found = lines.find((l) => l.sku === p.sku && l.grind === g);
+          if (found) found.qty++; else lines.push({ sku: p.sku, name: p.name, price: p.price_sen, type: p.type, qty: 1, grind: g });
+          draw();
+        },
+      }, el('strong', {}, p.name), el('br'), p.price_sen === null ? t.noPrice : rm(p.price_sen), ` · ${p.available} ${t.left}`)));
+  }
+
+  requireStaff().then(async () => {
+    const { data } = await supabase.from('settings').select('value').eq('key', 'grind_options').single();
+    grinds = data?.value ?? [];
+    await loadTiles();
+    $('#clear').addEventListener('click', () => { lines = []; key = uuid(); draw(); });
+    $('#submit').addEventListener('click', async () => {
+      const btn = $<HTMLButtonElement>('#submit');
+      btn.disabled = true;
+      try {
+        const r = await call('pos_sale', { p: {
+          idempotency_key: key,   // a double tap makes one sale
+          payment_method: (document.querySelector('input[name=pm]:checked') as HTMLInputElement).value,
+          payment_ref: $<HTMLInputElement>('#ref').value,
+          items: lines.map(({ sku, qty, grind }) => ({ sku, qty, grind })),
+        } });
+        flash(t.done(orderNo(r.order_no), rm(r.total_sen)));
+        lines = []; key = uuid(); $<HTMLInputElement>('#ref').value = ''; draw();
+      } catch { /* call() shows the error */ }
+      btn.disabled = false;
+      loadTiles();
+    });
+  });
+</script>

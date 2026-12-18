@@ -1,0 +1,9 @@
+/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+/order/*
+  X-Robots-Tag: noindex
+  Cache-Control: no-store
+/pos/*
+  X-Robots-Tag: noindex

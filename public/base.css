@@ -1,0 +1,37 @@
+/* Function only. The brand design comes later and replaces this file. */
+*, *::before, *::after { box-sizing: border-box; }
+body { font-family: system-ui, sans-serif; line-height: 1.5; margin: 0; color: #111; background: #fff; }
+header, main, footer { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; border-bottom: 1px solid #ccc; }
+header nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+footer { border-top: 1px solid #ccc; margin-top: 3rem; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); font-size: .9rem; }
+h1 { font-size: 1.6rem; } h2 { font-size: 1.2rem; margin-top: 2rem; }
+a { color: inherit; }
+ul.plain { list-style: none; padding: 0; margin: 0; }
+.cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.card { border: 1px solid #ccc; padding: 1rem; }
+.card h2, .card h3 { margin: 0 0 .25rem; font-size: 1.1rem; }
+label { display: block; margin: .75rem 0 .25rem; font-weight: 600; }
+label.inline { display: flex; gap: .5rem; align-items: flex-start; font-weight: 400; }
+input, select, textarea, button { font: inherit; padding: .55rem .6rem; }
+input[type=text], input[type=tel], input[type=email], input[type=password], input[type=number], input[type=date], select, textarea { width: 100%; max-width: 28rem; border: 1px solid #777; }
+input[type=checkbox], input[type=radio] { width: 1.2rem; height: 1.2rem; margin-top: .2rem; flex: none; }
+button { border: 1px solid #111; background: #111; color: #fff; cursor: pointer; min-height: 2.75rem; }
+button.secondary { background: #fff; color: #111; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.table-wrap { overflow-x: auto; }
+.bad { color: #a00000; font-weight: 600; } .good { color: #06601f; font-weight: 600; }
+.muted { color: #555; } .hint { color: #555; font-size: .9rem; margin: .15rem 0 0; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; } /* honeypot */
+.qr { max-width: 16rem; width: 100%; height: auto; border: 1px solid #ccc; }
+.tag { display: inline-block; border: 1px solid #111; padding: 0 .4rem; font-size: .85rem; }
+#flash p { max-width: 60rem; margin: .5rem auto; padding: .5rem 1rem; border: 1px solid currentColor; }
+body.pos header, body.pos main { max-width: 80rem; }
+.pos .order { border: 1px solid #ccc; padding: .75rem; margin: .75rem 0; }
+.pos .tiles { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+.pos .tiles button { background: #fff; color: #111; text-align: left; min-height: 4.5rem; }
+.pos .split { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }

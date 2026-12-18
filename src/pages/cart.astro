@@ -1,0 +1,184 @@
+---
+import Base from '../layouts/Base.astro';
+import { cart } from '../content/site';
+---
+<Base title={cart.title} noindex>
+  <h1>{cart.title}</h1>
+  <div id="lines"><p>…</p></div>
+
+  <form id="checkout" hidden novalidate>
+    <h2>{cart.detailsTitle}</h2>
+    <label for="name">{cart.name}</label>
+    <input id="name" name="name" type="text" autocomplete="name" required maxlength="120" />
+
+    <label for="phone">{cart.phone}</label>
+    <input id="phone" name="phone" type="tel" autocomplete="tel" required inputmode="tel" aria-describedby="phone-hint" />
+    <p class="hint" id="phone-hint">{cart.phoneHint}</p>
+
+    <label for="email">{cart.email}</label>
+    <input id="email" name="email" type="email" autocomplete="email" required aria-describedby="email-hint" />
+    <p class="hint" id="email-hint">{cart.emailHint}</p>
+
+    <!-- Honeypot. A person does not see or fill this field. -->
+    <div class="hp" aria-hidden="true">
+      <label for="website">Website</label>
+      <input id="website" name="website" type="text" tabindex="-1" autocomplete="off" />
+    </div>
+
+    <fieldset>
+      <legend>{cart.fulfilment}</legend>
+      <label class="inline"><input type="radio" name="fulfilment" value="pickup" checked /> {cart.pickup}</label>
+      <label class="inline"><input type="radio" name="fulfilment" value="delivery" id="opt-delivery" /> <span id="delivery-label">{cart.deliveryOption}</span></label>
+    </fieldset>
+
+    <div id="address" hidden>
+      <label for="line1">{cart.address1}</label>
+      <input id="line1" name="line1" type="text" autocomplete="address-line1" maxlength="200" />
+      <label for="line2">{cart.address2}</label>
+      <input id="line2" name="line2" type="text" autocomplete="address-line2" maxlength="200" />
+      <label for="postcode">{cart.postcode}</label>
+      <input id="postcode" name="postcode" type="text" autocomplete="postal-code" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" />
+      <label for="city">{cart.city}</label>
+      <input id="city" name="city" type="text" autocomplete="address-level2" maxlength="80" />
+      <label for="state">{cart.state}</label>
+      <input id="state" name="state" type="text" autocomplete="address-level1" maxlength="80" />
+    </div>
+
+    <label for="note">{cart.note}</label>
+    <textarea id="note" name="note" rows="2" maxlength="500"></textarea>
+
+    <div class="table-wrap">
+      <table id="totals" aria-live="polite">
+        <tbody>
+          <tr><th scope="row">{cart.subtotal}</th><td class="num" id="t-sub">–</td></tr>
+          <tr id="t-del-row" hidden><th scope="row">{cart.delivery}</th><td class="num" id="t-del">–</td></tr>
+          <tr><th scope="row">{cart.total}</th><td class="num"><strong id="t-total">–</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <label class="inline">
+      <input type="checkbox" name="consent" id="consent" required />
+      <span>{cart.consent} <a href="/privacy/" target="_blank" rel="noopener">{cart.consentLink}</a>.</span>
+    </label>
+
+    <p class="muted">{cart.payInfo}</p>
+    <p id="error" class="bad" role="alert"></p>
+    <p><button type="submit" id="submit">{cart.submit}</button></p>
+  </form>
+</Base>
+
+<script>
+  import { supabase, api, getCart, setCart, el, $, show, rm, uuid, ApiFail } from '../lib/client';
+  import { cart as t, shop } from '../content/site';
+
+  const form = $<HTMLFormElement>('#checkout');
+  const linesBox = $('#lines');
+  const errorBox = $('#error');
+  let names: Record<string, any> = {};
+  let quoteOk = false;
+
+  const field = (n: string) => (form.elements.namedItem(n) as HTMLInputElement);
+  const fulfilment = () => (new FormData(form).get('fulfilment') as string) ?? 'pickup';
+  const address = () => ({ line1: field('line1').value, line2: field('line2').value, city: field('city').value, state: field('state').value, postcode: field('postcode').value.trim() });
+
+  function renderLines() {
+    const cart = getCart();
+    if (cart.length === 0) {
+      form.hidden = true;
+      return show(linesBox, el('p', {}, t.empty), el('p', {}, el('a', { href: '/' }, t.backToShop)));
+    }
+    form.hidden = false;
+    show(linesBox, el('ul', { class: 'plain' }, ...cart.map((l, i) => {
+      const p = names[l.sku];
+      return el('li', { class: 'card' },
+        el('strong', {}, p?.name ?? l.sku), l.grind ? ` (${l.grind})` : '',
+        p?.price_sen != null ? ` – ${rm(p.price_sen)}` : '',
+        el('div', { class: 'row' },
+          el('label', { htmlFor: `q${i}` }, shop.qty),
+          el('input', {
+            id: `q${i}`, type: 'number', min: 1, max: 99, value: l.qty, style: 'max-width:6rem',
+            onchange: (e: Event) => {
+              const c = getCart(); c[i].qty = Math.max(1, Number((e.target as HTMLInputElement).value) || 1);
+              setCart(c); renderLines(); quote();
+            },
+          }),
+          el('button', { type: 'button', class: 'secondary', onclick: () => { const c = getCart(); c.splice(i, 1); setCart(c); renderLines(); quote(); } }, t.remove),
+        ));
+    })));
+  }
+
+  // The server calculates every amount. The browser only shows it.
+  async function quote() {
+    quoteOk = false;
+    const cart = getCart();
+    if (cart.length === 0) return;
+    const f = fulfilment();
+    $('#t-del-row').hidden = f !== 'delivery';
+    if (f === 'delivery' && !/^[0-9]{5}$/.test(address().postcode)) {
+      $('#t-del').textContent = '–'; $('#t-total').textContent = '–'; errorBox.textContent = ''; return;
+    }
+    $('#t-total').textContent = t.calculating;
+    try {
+      const q = await api('quote', { items: cart, fulfilment: f, address: address() });
+      $('#t-sub').textContent = rm(q.subtotal_sen);
+      $('#t-del').textContent = rm(q.delivery_fee_sen);
+      $('#t-total').textContent = rm(q.total_sen);
+      errorBox.textContent = '';
+      quoteOk = true;
+    } catch (e) {
+      $('#t-total').textContent = '–';
+      errorBox.textContent = (e as Error).message;
+    }
+  }
+
+  form.addEventListener('change', (e) => {
+    const n = (e.target as HTMLInputElement).name;
+    if (n === 'fulfilment') { $('#address').hidden = fulfilment() !== 'delivery'; quote(); }
+    if (n === 'postcode') quote();
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorBox.textContent = '';
+    for (const n of ['name', 'phone', 'email']) field(n).required = true;
+    field('line1').required = field('postcode').required = fulfilment() === 'delivery';
+    if (!form.reportValidity()) return;
+
+    const btn = $<HTMLButtonElement>('#submit');
+    btn.disabled = true; btn.textContent = t.submitting;
+    // The same key is sent again if the customer clicks twice or the network fails: one order only.
+    const key = sessionStorage.getItem('kg_order_key') ?? uuid();
+    sessionStorage.setItem('kg_order_key', key);
+    try {
+      const r = await api('create_order', {
+        idempotency_key: key,
+        name: field('name').value, phone: field('phone').value, email: field('email').value,
+        website: field('website').value,
+        fulfilment: fulfilment(), address: address(), note: field('note').value,
+        consent: field('consent').checked,
+        items: getCart(),
+      });
+      sessionStorage.removeItem('kg_order_key');
+      setCart([]);
+      location.href = `/order/${r.token}`;
+    } catch (err) {
+      errorBox.textContent = (err as Error).message;
+      // A new try after a refused order is a new order.
+      if (err instanceof ApiFail && err.code !== 'SERVER_ERROR') sessionStorage.removeItem('kg_order_key');
+      btn.disabled = false; btn.textContent = t.submit;
+      errorBox.focus?.();
+    }
+  });
+
+  (async () => {
+    const { data } = await supabase.rpc('shop_catalog');
+    for (const p of data?.products ?? []) names[p.sku] = p;
+    if (data && !data.config.delivery_available) {
+      $<HTMLInputElement>('#opt-delivery').disabled = true;
+      $('#delivery-label').textContent = `${t.deliveryOption} – ${t.deliveryOff}`;
+    }
+    renderLines();
+    quote();
+  })();
+</script>

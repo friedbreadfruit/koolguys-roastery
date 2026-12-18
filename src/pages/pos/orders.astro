@@ -1,0 +1,78 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+---
+<Pos title={pos.orders.title}>
+  <div class="row" id="filters"></div>
+  <p><button type="button" class="secondary" id="refresh">{pos.orders.refresh}</button></p>
+  <div id="list"></div>
+</Pos>
+
+<script>
+  import { supabase, el, $, show, rm, orderNo, dateTime } from '../../lib/client';
+  import { requireStaff, call, flash } from '../../lib/pos';
+  import { pos, order as ot } from '../../content/site';
+  const t = pos.orders;
+
+  let filter = 'open';
+  const list = $('#list');
+
+  function drawFilters() {
+    show($('#filters'), ...Object.entries(t.filters).map(([k, label]) =>
+      el('button', { type: 'button', class: k === filter ? '' : 'secondary', 'aria-pressed': String(k === filter), onclick: () => { filter = k; drawFilters(); load(); } }, label)));
+  }
+
+  async function load() {
+    let q = supabase.from('orders').select('*, order_items(*)').order('created_at', { ascending: false }).limit(100);
+    if (filter === 'open') q = q.in('status', ['pending_payment', 'paid', 'ready']);
+    else if (filter !== 'all') q = q.eq('status', filter);
+    const { data, error } = await q;
+    if (error) return flash(error.message, true);
+    if (!data?.length) return show(list, el('p', {}, t.none));
+    show(list, ...data.map(card));
+  }
+
+  const act = async (fn: string, args: Record<string, unknown>) => { await call(fn, args); await load(); };
+
+  function card(o: any) {
+    const no = orderNo(o.order_no);
+    const a = o.address ?? {};
+    const buttons: Node[] = [];
+    if (o.status === 'pending_payment') buttons.push(el('button', { type: 'button', onclick: () => {
+      if (confirm(t.confirmPaid(no, rm(o.total_sen), o.payment_ref ?? ''))) act('pos_confirm_payment', { p_order: o.id });
+    } }, t.markPaid));
+    if (o.status === 'paid') buttons.push(el('button', { type: 'button', onclick: () => {
+      let tracking: string | null = null;
+      if (o.fulfilment === 'delivery') { tracking = prompt(t.tracking, ''); if (tracking === null) return; }
+      act('pos_mark_ready', { p_order: o.id, p_tracking_no: tracking });
+    } }, t.ready));
+    if (o.status === 'paid' || o.status === 'ready') buttons.push(el('button', { type: 'button', onclick: () => act('pos_complete_order', { p_order: o.id }) }, t.completed));
+    if (['pending_payment', 'paid', 'ready'].includes(o.status)) buttons.push(el('button', { type: 'button', class: 'secondary', onclick: () => {
+      const reason = prompt(t.cancelReason, '');
+      if (reason) act('pos_cancel_order', { p_order: o.id, p_reason: reason });
+    } }, t.cancel));
+    if (o.channel === 'web' && o.status !== 'cancelled') buttons.push(el('button', { type: 'button', class: 'secondary', onclick: async () => {
+      const r = await call('pos_reissue_order_link', { p_order: o.id });
+      prompt(t.linkIs, `${location.origin}/order/${r.token}`);
+    } }, t.newLink));
+
+    return el('article', { class: 'order' },
+      el('p', {},
+        el('strong', {}, no), ' ', el('span', { class: 'tag' }, ot.status[o.status === 'ready' ? `ready_${o.fulfilment}` : o.status] ?? o.status),
+        ` ${o.channel === 'web' ? t.web : t.walkIn} · ${dateTime(o.created_at)} · `, el('strong', {}, rm(o.total_sen)), ` (${o.payment_method})`),
+      o.channel === 'web' && el('p', {}, `${o.contact_name} · ${o.contact_phone}${o.contact_email ? ` · ${o.contact_email}` : ''}`,
+        el('br'), o.fulfilment === 'pickup' ? 'Pickup' : `Delivery: ${[a.line1, a.line2, a.postcode, a.city, a.state].filter(Boolean).join(', ')}`,
+        o.tracking_no ? ` · ${o.tracking_no}` : ''),
+      el('ul', {}, ...o.order_items.map((i: any) => el('li', {}, `${i.qty} x ${i.name}${i.grind ? ` (${i.grind})` : ''}`))),
+      o.note && el('p', { class: 'muted' }, o.note),
+      (o.status === 'pending_payment' || o.payment_ref) && el('p', {}, `${t.ref}: `, o.payment_ref ? el('strong', {}, o.payment_ref) : el('span', { class: 'muted' }, t.noRef)),
+      o.cancel_reason && el('p', { class: 'muted' }, `Cancel: ${o.cancel_reason}`),
+      el('div', { class: 'row' }, ...buttons));
+  }
+
+  requireStaff().then(() => {
+    drawFilters(); load();
+    $('#refresh').addEventListener('click', load);
+    setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
+  });
+</script>

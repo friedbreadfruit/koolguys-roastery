@@ -1,0 +1,76 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+const t = pos.settings;
+---
+<Pos title={t.title}>
+  <h2>{t.productsTitle}</h2>
+  <p class="hint">{t.priceHint}</p>
+  <div class="table-wrap"><table><tbody id="products"></tbody></table></div>
+
+  <h2>{t.deliveryTitle}</h2>
+  <p class="hint">{t.deliveryHint}</p>
+  <div class="table-wrap"><table><tbody id="zones"></tbody></table></div>
+
+  <h2>{t.rulesTitle}</h2>
+  <p class="hint">{t.rulesHint}</p>
+  <div class="table-wrap"><table><tbody id="rules"></tbody></table></div>
+</Pos>
+
+<script>
+  import { supabase, el, $, show } from '../../lib/client';
+  import { requireStaff, call, flash } from '../../lib/pos';
+  import { pos } from '../../content/site';
+  const t = pos.settings;
+
+  const toSen = (s: string) => (s.trim() === '' ? null : Math.round(Number(s) * 100));
+  const toRm = (sen: number | null) => (sen === null ? '' : (sen / 100).toFixed(2));
+  const validMoney = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
+
+  async function load() {
+    const [{ data: products }, { data: zones }, { data: rules }] = await Promise.all([
+      supabase.from('products').select('*').order('sort'),
+      supabase.from('delivery_zones').select('*').order('sort'),
+      supabase.from('settings').select('*').order('key'),
+    ]);
+
+    show($('#products'), ...(products ?? []).map((p) => {
+      const price = el('input', { type: 'number', min: 0, step: '0.01', value: toRm(p.price_sen), 'aria-label': `Price ${p.name}`, style: 'max-width:8rem' });
+      const active = el('input', { type: 'checkbox', checked: p.active });
+      return el('tr', {}, el('td', {}, el('strong', {}, p.name), el('br'), el('span', { class: 'muted' }, p.sku)),
+        el('td', {}, price), el('td', {}, el('label', { class: 'inline' }, active, t.active)),
+        el('td', {}, el('button', { type: 'button', onclick: async () => {
+          if (!validMoney(price.value)) return flash('Price is not valid', true);
+          await call('pos_update_product', { p_sku: p.sku, p_patch: { price_sen: toSen(price.value), active: active.checked } });
+          flash(t.saved); load();
+        } }, t.save)));
+    }));
+
+    show($('#zones'), ...(zones ?? []).map((z) => {
+      const fee = el('input', { type: 'number', min: 0, step: '0.01', value: toRm(z.fee_sen), 'aria-label': `Fee ${z.name}`, style: 'max-width:8rem' });
+      return el('tr', {}, el('td', {}, z.name), el('td', {}, fee),
+        el('td', {}, el('button', { type: 'button', onclick: async () => {
+          if (!validMoney(fee.value)) return flash('Fee is not valid', true);
+          await call('pos_set_delivery_fee', { p_zone: z.code, p_fee_sen: toSen(fee.value) });
+          flash(t.saved); load();
+        } }, t.save)));
+    }));
+
+    show($('#rules'), ...(rules ?? []).map((s) => {
+      const input = el('input', { type: 'text', value: JSON.stringify(s.value), 'aria-label': s.key });
+      return el('tr', {}, el('td', {}, el('strong', {}, s.key), el('br'), el('span', { class: 'muted' }, s.description ?? '')),
+        el('td', {}, input),
+        el('td', {}, el('button', { type: 'button', onclick: async () => {
+          let value: unknown;
+          try { value = JSON.parse(input.value); } catch { return flash(`${s.key}: not valid JSON. Put text in "double quotes".`, true); }
+          await call('pos_set_setting', { p_key: s.key, p_value: value });
+          flash(t.saved); load();
+        } }, t.save)));
+    }));
+  }
+
+  requireStaff().then((me) => {
+    if (me.role !== 'owner') return show($('main'), el('h1', {}, t.title), el('p', { class: 'bad' }, t.ownerOnly));
+    load();
+  });
+</script>

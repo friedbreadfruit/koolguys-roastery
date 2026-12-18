@@ -1,0 +1,38 @@
+---
+import { business, nav, footer } from '../content/site';
+const { title, noindex = false } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} | {business.name}</title>
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="stylesheet" href="/base.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/"><strong>{business.name}</strong></a>
+      <nav aria-label="Main">
+        <a href="/">{nav.shop}</a>
+        <a href="/cart/">{nav.cart} (<span data-cart-count>0</span>)</a>
+      </nav>
+    </header>
+    <main><slot /></main>
+    <footer>
+      <p><strong>{footer.pickupPoint}</strong><br />{business.address}</p>
+      <p>
+        <strong>{footer.contact}</strong><br />
+        <a href={`mailto:${business.email}`}>{business.email}</a>
+        {business.phone && <><br />{business.phone}</>}
+        <br /><a href={business.instagram} rel="noopener">Instagram</a>
+      </p>
+      <p><a href="/terms/">{nav.terms}</a> · <a href="/privacy/">{nav.privacy}</a><br /><small>{business.legal}</small></p>
+    </footer>
+    <script>
+      import { cartCount } from '../lib/client';
+      document.querySelectorAll('[data-cart-count]').forEach((n) => (n.textContent = String(cartCount())));
+    </script>
+  </body>
+</html>

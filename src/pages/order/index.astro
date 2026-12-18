@@ -1,0 +1,79 @@
+---
+import Base from '../../layouts/Base.astro';
+import { order } from '../../content/site';
+---
+<Base title={order.title} noindex>
+  <h1>{order.title}</h1>
+  <div id="order" aria-live="polite"><p>{order.loading}</p></div>
+</Base>
+
+<script>
+  import { api, el, $, show, rm, orderNo, dateTime } from '../../lib/client';
+  import { order as t, cart, business } from '../../content/site';
+
+  // Private link: /order/<token>. (?t=<token> also works, for local preview.)
+  const token = location.pathname.split('/').filter(Boolean)[1] ?? new URLSearchParams(location.search).get('t') ?? '';
+  const box = $('#order');
+
+  function statusText(o: any): string {
+    if (o.status === 'pending_payment') return o.payment_ref_submitted ? t.status.pending_review : t.status.pending_payment;
+    if (o.status === 'ready') return o.fulfilment === 'pickup' ? t.status.ready_pickup : t.status.ready_delivery;
+    return t.status[o.status] ?? o.status;
+  }
+
+  async function load(message = '') {
+    let data: any;
+    try { data = await api('order_status', { token }); }
+    catch { return show(box, el('p', {}, t.notFound)); }   // wrong or revoked link: show nothing
+    const o = data.order, pay = data.payment;
+
+    const parts: (Node | string)[] = [
+      el('p', {}, el('strong', {}, `${t.number} ${orderNo(o.order_no)}`), ` – ${dateTime(o.created_at)}`),
+      el('p', {}, el('span', { class: 'tag' }, statusText(o))),
+    ];
+    if (message) parts.push(el('p', { class: 'good', role: 'status' }, message));
+
+    if (pay) {
+      const ref = el('input', { id: 'ref', type: 'text', required: true, minLength: 4, maxLength: 40, autocomplete: 'off' });
+      const err = el('p', { class: 'bad', role: 'alert' });
+      parts.push(el('section', { class: 'card' },
+        el('h2', {}, t.payTitle),
+        el('ol', {},
+          el('li', {}, t.payStep1),
+          el('li', {}, el('strong', {}, t.payStep2(rm(pay.amount_sen)))),
+          el('li', {}, t.payStep3)),
+        el('p', {}, el('img', { class: 'qr', src: pay.qr_url, alt: 'DuitNow QR', width: 300, height: 300 })),
+        el('p', {}, `${t.payTo}: `, el('strong', {}, pay.account_name)),
+        el('p', {}, `${t.payBy}: `, el('strong', {}, dateTime(o.pay_by)), el('br'), el('span', { class: 'muted' }, t.payByNote)),
+        el('form', {
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            err.textContent = '';
+            try { await api('payment_ref', { token, ref: ref.value }); load(t.refSent); }
+            catch (x) { err.textContent = (x as Error).message; }
+          },
+        }, el('label', { htmlFor: 'ref' }, t.refLabel), ref, err, el('p', {}, el('button', { type: 'submit' }, t.refSubmit))),
+      ));
+    }
+
+    parts.push(el('div', { class: 'table-wrap' }, el('table', {},
+      el('tbody', {},
+        ...o.items.map((i: any) => el('tr', {},
+          el('td', {}, `${i.qty} x ${i.name}${i.grind ? ` (${i.grind})` : ''}`),
+          el('td', { class: 'num' }, rm(i.line_total_sen)))),
+        el('tr', {}, el('th', { scope: 'row' }, cart.subtotal), el('td', { class: 'num' }, rm(o.subtotal_sen))),
+        o.fulfilment === 'delivery' && el('tr', {}, el('th', { scope: 'row' }, cart.delivery), el('td', { class: 'num' }, rm(o.delivery_fee_sen))),
+        el('tr', {}, el('th', { scope: 'row' }, cart.total), el('td', { class: 'num' }, el('strong', {}, rm(o.total_sen))))))));
+
+    if (o.fulfilment === 'pickup') parts.push(el('p', {}, el('strong', {}, `${t.pickupAt}: `), business.address));
+    else {
+      const a = o.address ?? {};
+      parts.push(el('p', {}, el('strong', {}, `${t.deliverTo}: `), [a.line1, a.line2, a.postcode, a.city, a.state].filter(Boolean).join(', ')));
+      if (o.tracking_no) parts.push(el('p', {}, el('strong', {}, `${t.tracking}: `), o.tracking_no));
+    }
+    parts.push(el('p', { class: 'muted' }, t.saveLink));
+    show(box, ...parts);
+  }
+
+  if (/^[a-f0-9]{64}$/.test(token)) load(); else show(box, el('p', {}, t.notFound));
+</script>
