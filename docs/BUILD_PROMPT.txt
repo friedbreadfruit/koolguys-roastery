@@ -1,0 +1,112 @@
+KOOL GUYS COFFEE ROASTERY - CLAUDE CODE BUILD PROMPT (TECHNICAL CORE)
+Version 1.0 - 17 Dec 2026
+How to use: put this file and "KoolGuys_Subscription_and_Wholesale_Plan_Draft_v0.3.pdf" in a new empty project folder, inside a /docs folder. Open Claude Code in the project folder. Paste everything below the line. Replace each [SQUARE BRACKET] value first, or tell Claude Code "ask me" for it.
+================================================================
+
+ROLE AND GOAL
+You build the technical core for Kool Guys Coffee Roastery (Kajang, Malaysia): one database, one web app with a public shop, a retail bean subscription, and a staff POS. FUNCTION ONLY. No brand styling: use plain semantic HTML and minimal CSS. A second prompt will do the design later, so keep the markup clean and keep all user-facing text in one content file.
+
+HARD DATE: Stage 1 live by 29 Dec 2026. Launch day is 2 Jan 2027.
+
+REFERENCE DOCUMENT
+Read /docs/KoolGuys_Subscription_and_Wholesale_Plan_Draft_v0.3.pdf before you plan.
+- "Subscription at a glance" (tables A to D) and sections 2 to 6 are the specification for the retail subscription.
+- Sections 7 to 9 are INTERNAL. Never show costs, margins or wholesale prices on any public page, in any public API response, or in the public repo content file.
+- If this prompt and the PDF disagree, this prompt wins. Tell me about the difference.
+
+BEFORE YOU WRITE CODE
+1. Read this whole brief and the PDF.
+2. List your assumptions and ask me at most 5 questions. Wait.
+3. Give the stack, file structure and database schema in max 30 lines. Wait for my "go".
+4. Work stage by stage. At the end of each stage, run its tests, show me the results, and STOP until I say "next".
+
+STACK RULES
+- Backend: Supabase (Postgres, Auth for staff, Edge Functions, pg_cron). Schema as SQL migrations in the repo (Supabase CLI). I will create the Supabase project and give you the keys. Never commit keys.
+- Frontend: Astro or Next.js - choose one and give the reason in 2 lines.
+- Hosting: Cloudflare Pages (free). NOT Vercel Hobby (non-commercial only). Build and test on the free *.pages.dev address first.
+- Domain: koolguysroastery.my (I buy it). Near go-live, give me the exact DNS records for Cloudflare Pages and for the email provider (SPF, DKIM, DMARC). All links sent to customers must use one SITE_URL setting, so the change from pages.dev to the domain is one value.
+- One repo, one app: public pages + /pos (staff login required).
+- No paid service and no new account without asking me.
+
+BUSINESS FACTS (use exactly; do not invent others)
+- Trading name: Kool Guys Coffee Roastery. Legal: Kool Guys Coffee Industries, SSM 202603314615 (RA0141815-K)
+- Address and pickup point: No. G-6, Enigma Square, Jalan Puteri 3A/5, Bandar Bukit Mahkota, 43000 Kajang, Selangor
+- Email: koolguyscoffeeroastery@gmail.com | Phone/WhatsApp: [PHONE]
+- Instagram: https://www.instagram.com/koolguysroastery.my/
+- Seed products (200g bags, RM): Bad Habit blend [PRICE or null]; Ethiopia Lalesa Anaerobic 65; Guatemala Los Aguacatones 75; Colombia Granja El Paraiso Pink Bourbon 75; Brazil Pedro Gabarra Anaerobic Natural 65. Drip box 5 pcs [null], drip box 10 pcs [null]. A null price shows "Coming soon" and cannot be ordered.
+
+DATA MODEL (adjust names if needed, keep the concepts)
+- products (sku, name, type, size_g, price, active, subscribable, details json)
+- roast_batches (product, roast_date, roasted_kg, bags_packed, green_lot nullable - for green bean stock later)
+- stock_movements: APPEND-ONLY ledger (sku, qty +/-, reason: packed / sale_web / sale_pos / claim / reserve / release / adjust, ref id, staff id, time). Stock on hand = sum. Never update or delete rows.
+- customers (name, phone unique in +60 format, email, telegram_chat_id nullable, consent time)
+- orders, order_items (channel web/pos, fulfilment pickup/delivery, address, delivery_fee, total, payment_ref, status: pending_payment / paid / ready / completed / cancelled)
+- plans (name, bags_per_month, discount_pct, active)
+- subscriptions (customer, plan, term_months 1 or 3, term_discount_pct, paid_at, starts_at, ends_at, status)
+- allowance_grants (subscription, month_no, bags, granted_at, expires_at). One grant per month of the term.
+- allowance_ledger: APPEND-ONLY (grant, qty: +granted, -claimed, -expired, sku, claim id, staff id, time). Balance of a grant = sum.
+- claims (subscription, items, method pickup/delivery, requested_for, top_up_amount, delivery_fee, status: booked / ready / collected / shipped / cancelled)
+- settings (key, value): all business rules below live here, not in code.
+- leads (type wholesale/event, source web/staff, payload json, status, owner staff id)
+- notifications_log (event, recipient, channel, status, time)
+- audit_log for every staff action.
+
+SETTINGS (seed values; I change them in /pos, no redeploy)
+- plans: Starter 2 bags 5% | Regular 4 bags 10% (default choice on the page) | Heavy 8 bags 15%
+- terms: 1 month (0% extra) and 3 months (2% extra). No 6 or 12 months.
+- validity_days 30 | carry_over none | reminder_days 7 and 2 | claim_lead_hours 24 | max_active_subscribers 30
+- included_price_cap RM70 (a dearer coffee = pay the difference at the claim)
+- unpaid_order_release_hours 24 | low_stock_bags [5]
+- delivery zones by postcode: Klang Valley [RM], rest of Peninsular [RM], Sabah/Sarawak [RM]
+- grind options: whole bean, filter, espresso
+- SITE_URL, notification channels on/off
+
+RULES THAT MUST HOLD
+1. Every stock change and every allowance change runs inside ONE Postgres function (one transaction). Stock can never go below zero. A grant balance can never go below zero. Two tablets that claim at the same time must not double-spend.
+2. The browser never sends a price or a total. The server calculates all money from products + settings.
+3. Row Level Security ON for every table. The public (anon) key can read active products only. All public writes go through Edge Functions with validation and rate limits. Staff actions need Supabase Auth login and a staff role (3 partners; the owner role can edit settings).
+4. Customers have NO password. Each customer gets a private link SITE_URL/my/<token>: random token of 32+ characters, store only its hash, and let me revoke and reissue it from /pos.
+5. Each public form: idempotency key, honeypot field, Malaysian phone validation, PDPA consent checkbox linked to /privacy.
+6. Payment in v1: DuitNow QR image + the customer types a payment reference. Staff confirm payment in /pos. No payment gateway. Keep payment behind one module so a gateway can be added later.
+7. Delivery fee comes from ONE function getDeliveryFee(postcode, items). v1 reads the zone table. Later I may replace it with the EasyParcel rate API.
+8. Timezone Asia/Kuala_Lumpur everywhere. Money as integer sen.
+9. Notifications go through ONE module notify(recipient, event, data) with channel adapters: email and telegram. Add a stub adapter "whatsapp" that does nothing yet. Log each notification and never send the same event twice.
+
+STAGE 1 - SHOP + STOCK + MINIMAL POS (live by 29 Dec)
+- Public: product list from the database with live stock ("Sold out" at zero), cart, order form (pickup at G-6 or delivery), DuitNow page, order status page by private link.
+- A web order reserves stock at submit. If it is unpaid after unpaid_order_release_hours: auto-cancel and release the stock (pg_cron).
+- /pos: login; orders list with "Mark paid", "Ready", "Completed", "Cancel"; walk-in sale (pick items, cash or DuitNow) that deducts the same stock; stock screen: add a roast batch (packed bags), adjust with a reason, see movements; settings screen (owner only).
+- Email (one provider behind sendEmail(); ask me which): order received, payment confirmed, ready for pickup / shipped. New-order email to us.
+- Telegram STAFF GROUP alerts (bot token in Supabase secrets; I create the bot in BotFather): new web order, payment reference submitted, low stock, daily 9am summary. Never put customer phone numbers or addresses in the group; send the order ID and a link to /pos.
+- Daily export of all tables to CSV in Supabase Storage, keep 14 days (the free plan has no backups).
+- /terms and /privacy as plain text pages from the content file.
+TESTS: order -> reserve -> paid -> completed shows correct stock at each step; expiry of an unpaid order releases stock; two orders at the same time for the last bag = one succeeds; the anon key cannot read customers or orders; a POS sale and a web sale change the same stock number.
+
+STAGE 2 - RETAIL BEAN SUBSCRIPTION (public on the website)
+Model: the customer pays once for a plan. Each month of the term gives bags_per_month bags. The customer can take all of a month's bags at once or in parts, on any day in the 30 days after that month's grant. Bags not claimed by the grant's expires_at are forfeited. No carry-over. No refund. No automatic billing; renewal is a new purchase.
+- 1-month term = 1 grant at payment. 3-month term = 3 grants: month 1 at payment, month 2 at +30 days, month 3 at +60 days (pg_cron creates each grant on its date). Each grant expires 30 days after it is granted.
+- Price = unit price x bags_per_month x term_months x (1 - discount_pct) x (1 - term_discount_pct). Unit price = the Bad Habit price. Show price per bag, total, saving, and the expiry rule in plain words.
+- /subscribe: choose plan and term. A required checkbox: "I understand that unclaimed bags expire 30 days after each month starts and are not refunded." At the cap, show a waitlist form.
+- After staff confirm payment: create the subscription and the first grant, write +N to the ledger, send the private link.
+- /my/<token>: bags left, expiry date with days remaining (per grant), next grant date for a 3-month plan, claim history, QR code for the counter, "Book a claim" (coffee from products where subscribable = true, grind, pickup or delivery, date at least claim_lead_hours ahead and not after the grant's expiry), "Get reminders on Telegram", renew button.
+- A claim uses the grant that expires first. A booked claim reserves stock. A coffee above included_price_cap adds a top-up amount to pay at the claim. A delivery claim adds the delivery fee.
+- /pos "Claim": scan the QR or search by phone -> show balance and expiry -> select bags -> confirm. One transaction writes the allowance ledger + stock movement + claim. Allow "claim all now" at the moment of purchase.
+- pg_cron daily: send reminders at reminder_days before a grant expires (skip if its balance is zero); at expiry write "-expired" rows, cancel open bookings past expiry, release their stock, send one final message; when the last grant is closed, set the subscription to ended.
+- Telegram CUSTOMER opt-in: the button is a deep link t.me/<bot>?start=<one-time code>. The webhook (Edge Function, verified with a secret token header) links chat_id to the customer. Send reminders and "ready for pickup" by Telegram AND email.
+- /pos reminders list: customers with bags that expire in 7 days, each with a "Send WhatsApp" button (wa.me link with pre-filled text). No WhatsApp API.
+- /pos dashboard: active subscribers, bags outstanding (our liability), bags that expire this week, bags to roast for booked claims by date.
+- Add the subscription clauses from PDF section 5 to /terms. Mark clause 9 (refund for a 3-month plan) as [TO CONFIRM] in the content file.
+TESTS: buy 4, claim 1, claim 2, expire 1 -> ledger sums to zero and stock is correct; a claim above the balance is refused; a claim after expiry is refused; a 3-month plan creates grants on the correct dates and each expires alone; reminders are not sent twice; time-travel test of the expiry job; a wrong or revoked token shows nothing; Telegram opt-in links the correct customer; a reused start code is refused; a webhook call without the secret is rejected.
+
+STAGE 3 - ENQUIRY PAGES
+- /wholesale: NO prices, NO price list, NO tiers. Short text: who we supply, and "WhatsApp us for the wholesale plan". A 4-field form: cafe or business name, area, phone, estimated kg per month. On submit: save to leads (type wholesale, source web), alert the staff Telegram group, then open WhatsApp (wa.me/[PHONE]) with the 4 answers pre-filled.
+- /events: packages from the database (filter brew bar, espresso bar, cupping session, brew workshop; no food). Form: name, phone, package, event date (at least [7] days ahead), venue or area, guest count, message. Save to leads (type event), alert the staff group, then open WhatsApp pre-filled.
+- /pos leads list: status (new / contacted / sampled / won / lost), owner, notes.
+- DO NOT BUILD NOW, but design the leads table for it: a later /pos screen where a salesperson enters a wholesale lead by hand (source staff) after a WhatsApp conversation. It must use this same leads table, not a second database.
+
+DELIVERABLES
+- Working app, migrations, seed script, tests.
+- README: set up Supabase, Cloudflare Pages, the Telegram bot and the email provider step by step; connect the domain; change prices, plans and settings; add stock; reissue a customer link; restore from the CSV export; what to change to add a payment gateway, EasyParcel rates, WhatsApp notifications, 6-month terms and green bean stock.
+
+OUT OF SCOPE
+Brand design, automatic recurring billing, payment gateway, customer passwords, loyalty points, WhatsApp API, live courier rates, green bean stock, public wholesale prices, B2B login, 6-month and 12-month plans, The Grid cafe sales, multi-language.
