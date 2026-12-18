@@ -138,7 +138,7 @@ export const pos = {
     tracking: 'Tracking number (leave empty if none):',
     cancelReason: 'Reason for the cancel:',
     linkIs: 'New link (the old link is now dead). Send it to the customer:',
-    ref: 'Payment ref', noRef: 'no reference yet', web: 'Web', walkIn: 'Walk-in',
+    toConfirm: 'Reference received - check the bank', ref: 'Payment ref', noRef: 'no reference yet', web: 'Web', walkIn: 'Walk-in',
   },
   sale: {
     title: 'Walk-in sale', lines: 'Sale', empty: 'Tap a product to add it.', total: 'Total', payment: 'Payment',

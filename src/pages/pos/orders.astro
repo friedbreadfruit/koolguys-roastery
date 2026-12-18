@@ -58,7 +58,7 @@ import { pos } from '../../content/site';
 
     return el('article', { class: 'order' },
       el('p', {},
-        el('strong', {}, no), ' ', el('span', { class: 'tag' }, ot.status[o.status === 'ready' ? `ready_${o.fulfilment}` : o.status] ?? o.status),
+        el('strong', {}, no), ' ', el('span', { class: 'tag' }, o.status === 'pending_payment' ? (o.payment_ref ? t.toConfirm : t.filters.pending_payment) : o.status === 'ready' ? ot.status[`ready_${o.fulfilment}`] : t.filters[o.status] ?? o.status),
         ` ${o.channel === 'web' ? t.web : t.walkIn} · ${dateTime(o.created_at)} · `, el('strong', {}, rm(o.total_sen)), ` (${o.payment_method})`),
       o.channel === 'web' && el('p', {}, `${o.contact_name} · ${o.contact_phone}${o.contact_email ? ` · ${o.contact_email}` : ''}`,
         el('br'), o.fulfilment === 'pickup' ? 'Pickup' : `Delivery: ${[a.line1, a.line2, a.postcode, a.city, a.state].filter(Boolean).join(', ')}`,

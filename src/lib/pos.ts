@@ -7,9 +7,9 @@ export interface Staff { name: string; role: 'owner' | 'partner' }
 /** Every POS page calls this first. No staff login = back to the login page. */
 export async function requireStaff(): Promise<Staff> {
   const { data } = await supabase.auth.getSession();
-  if (!data.session) { location.replace('/pos/'); throw new Error('no session'); }
+  if (!data.session) { location.replace('/pos/'); return new Promise<Staff>(() => {}); } // page is leaving
   const { data: me } = await supabase.rpc('pos_whoami');
-  if (!me) { await supabase.auth.signOut(); location.replace('/pos/?e=notstaff'); throw new Error('not staff'); }
+  if (!me) { await supabase.auth.signOut(); location.replace('/pos/?e=notstaff'); return new Promise<Staff>(() => {}); }
   const who = $('#pos-who');
   if (who) who.textContent = `${me.name} (${me.role})`;
   $('#pos-logout')?.addEventListener('click', async () => { await supabase.auth.signOut(); location.replace('/pos/'); });
