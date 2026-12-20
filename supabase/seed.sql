@@ -12,7 +12,7 @@ insert into public.products (sku, name, type, size_g, price_sen, subscribable, s
 on conflict (sku) do nothing;
 
 insert into public.settings (key, value, description) values
-  ('site_url',                         '"https://koolguys-roastery.pages.dev"', 'Base of all links sent to customers. Change this one value when the domain is live.'),
+  ('site_url',                         '"https://koolguys-roastery.ariffhelmy98.workers.dev"', 'Base of all links sent to customers. Change this one value when the domain is live.'),
   ('api_url',                          '"https://svandmhmbvdibpxaxtrj.supabase.co/functions/v1/api"', 'Edge Function address. pg_cron calls it. Change it if the project moves.'),
   ('shop_email',                       '"koolguyscoffeeroastery@gmail.com"',    'New-order emails go here.'),
   ('shop_phone',                       'null',                                  'Phone / WhatsApp in +60 format.'),

@@ -8,12 +8,13 @@ import { serve } from './serve.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const env = Object.fromEntries(readFileSync('.env', 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => l.split(/=(.*)/s).slice(0, 2)));
-const PORT = 4399, BASE = `http://localhost:${PORT}`;
+// E2E_BASE=https://... tests a deployed site instead of a local copy of dist.
+const PORT = 4399, BASE = process.env.E2E_BASE || `http://localhost:${PORT}`;
 const SKU_NAME = 'Ethiopia Lalesa Anaerobic';
 const shots = process.env.E2E_SHOTS;
 const step = (s) => console.log(`ok - ${s}`);
 
-const server = await serve(PORT);
+const server = process.env.E2E_BASE ? { close() {} } : await serve(PORT);
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost' } : undefined;
 const browser = await chromium.launch({ proxy });
 const errors = [];

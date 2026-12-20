@@ -9,7 +9,7 @@ Stage 1 (shop, stock, POS) is built. Stage 2 (subscription) and Stage 3 (enquiry
 
 | Part | Where | What it does |
 |---|---|---|
-| Web pages | `src/` (Astro, static) on Cloudflare Pages | Shop, cart, order page, POS screens |
+| Web pages | `src/` (Astro, static) on Cloudflare Workers (static assets) | Shop, cart, order page, POS screens |
 | Page text | `src/content/site.ts` | ALL text of the web pages |
 | Message text | `supabase/functions/api/lib/content.ts` | Emails, Telegram, API error text |
 | Public API | `supabase/functions/api/` (one Edge Function) | Validation, rate limit, then one database function |
@@ -59,12 +59,16 @@ select id, 'Name', 'partner' from auth.users where email = 'person@example.com';
 
 To remove access: `update public.staff set active = false where ...`.
 
-## Set up Cloudflare Pages
+## Cloudflare hosting (Workers, static assets)
 
-1. Cloudflare > Workers & Pages > Create > Pages > Connect to Git > this repo.
-2. Build command `npm run build`, output directory `dist`.
-3. Environment variables: `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_KEY` (the publishable key), `NODE_VERSION=22`.
-4. Put the `*.pages.dev` address in `/pos` > Settings > `site_url`.
+Live address: https://koolguys-roastery.ariffhelmy98.workers.dev (free plan).
+
+1. Cloudflare > Workers & Pages > project `koolguys-roastery` is connected to this repo, branch `main`.
+   Each push to `main` builds (`npm run build`) and deploys (`npx wrangler deploy`, config in `wrangler.jsonc`).
+2. No build variables are needed: the public Supabase address and publishable key are defaults in `src/lib/client.ts`.
+   Build variables `PUBLIC_SUPABASE_URL` / `PUBLIC_SUPABASE_KEY` override them.
+3. Project > Domains: `workers.dev` must be on.
+4. `site_url` in `/pos` > Settings must be the live address (it is in all customer links).
 
 `public/_redirects` sends `/order/<token>` to the order page.
 
@@ -87,7 +91,7 @@ Alerts: new web order, payment reference submitted, low stock, daily summary at 
 
 ## Connect the domain
 
-1. Cloudflare Pages > the project > Custom domains > add `koolguysroastery.my`. Cloudflare shows the DNS record (a CNAME to `<project>.pages.dev`); if the domain uses Cloudflare DNS it is added for you.
+1. Cloudflare > the Worker > Domains > Add Domain > `koolguysroastery.my`. The domain must use Cloudflare DNS (move the nameservers to Cloudflare first).
 2. `/pos` > Settings > `site_url` = `"https://koolguysroastery.my"`. All customer links use this one value.
 3. Email DNS (SPF, DKIM, DMARC) is needed only when you move from Gmail to a provider that sends from the domain. The provider shows the exact records.
 
