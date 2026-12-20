@@ -1,8 +1,9 @@
 // Browser helpers: Supabase client, API calls, cart, small DOM tools.
 import { createClient } from '@supabase/supabase-js';
 
-export const SUPABASE_URL = import.meta.env.PUBLIC_SUPABASE_URL as string;
-const SUPABASE_KEY = import.meta.env.PUBLIC_SUPABASE_KEY as string;
+// Public values (safe to publish). Build variables override them.
+export const SUPABASE_URL = (import.meta.env.PUBLIC_SUPABASE_URL as string) || 'https://svandmhmbvdibpxaxtrj.supabase.co';
+const SUPABASE_KEY = (import.meta.env.PUBLIC_SUPABASE_KEY as string) || 'sb_publishable_2EkkW3dtObl1KozFzW-ESQ__wYQUFhS';
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
