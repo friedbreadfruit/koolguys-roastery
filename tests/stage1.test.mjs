@@ -308,6 +308,30 @@ test('delivery fee comes from the zone table; no fee = no delivery', async () =>
   await owner.query(`select pos_set_delivery_fee('KV', null)`);
 });
 
+test('delivery extra: a charge for each bag after the included bags', async () => {
+  const fee = (pc, ...qty) => val(server, `select delivery_fee_for($1, $2::jsonb)`, [pc, JSON.stringify(qty.map((q) => ({ sku: 'X', qty: q })))]);
+  await owner.query(`select pos_set_delivery_fee('EAST', 1500, 3, 400)`);
+  await owner.query(`select pos_set_delivery_fee('PEN', 700)`);
+  assert.equal(await fee('88000', 1), 1500);
+  assert.equal(await fee('88000', 3), 1500);
+  assert.equal(await fee('88000', 4), 1900);
+  assert.equal(await fee('88000', 2, 4), 2700, 'bags of all lines count together');
+  assert.equal(await fee('88000', 12), 5100);
+  assert.equal(await fee('30000', 12), 700, 'no extra in this zone');
+  assert.equal(await fee('43000', 12), null, 'no minimum fee = no delivery');
+
+  const sku = await newSku(admin, { stock: 6, price: 6500 });
+  const q = await val(server, `select quote_order($1::jsonb)`, [JSON.stringify({ fulfilment: 'delivery', address: { postcode: '88000' }, items: [{ sku, qty: 6, grind: 'Filter' }] })]);
+  assert.deepEqual(q, { subtotal_sen: 39000, delivery_fee_sen: 2700, total_sen: 41700 });
+
+  await owner.query(`select pos_set_delivery_fee('EAST', 1600)`); // the old two-value call keeps the extra
+  assert.equal(await fee('88000', 4), 2000);
+  await fails(owner.query(`select pos_set_delivery_fee('EAST', 1500, 0, 400)`), 'KG:BAD_VALUE');
+  await fails(owner.query(`select pos_set_delivery_fee('EAST', 1500, 3, -1)`), 'KG:BAD_VALUE');
+  await owner.query(`select pos_set_delivery_fee('EAST', null, 3, 0)`);
+  await owner.query(`select pos_set_delivery_fee('PEN', null)`);
+});
+
 test('order limits and form validation', async () => {
   const sku = await newSku(admin, { stock: 40 });
   await fails(place(server, orderPayload(sku, 13)), 'KG:TOO_MANY_BAGS');
