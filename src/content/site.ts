@@ -7,7 +7,7 @@ export const business = {
   legal: 'Kool Guys Coffee Industries, SSM 202603314615 (RA0141815-K)',
   address: 'No. G-6, Enigma Square, Jalan Puteri 3A/5, Bandar Bukit Mahkota, 43000 Kajang, Selangor',
   email: 'koolguyscoffeeroastery@gmail.com',
-  phone: '', // [PHONE] - not supplied yet
+  phone: '+60 19-400 2602', // operation line, public
   instagram: 'https://www.instagram.com/koolguysroastery.my/',
 };
 
@@ -58,7 +58,7 @@ export const cart = {
   consentLink: 'Privacy Notice',
   submit: 'Place order',
   submitting: 'Sending your order...',
-  payInfo: 'Payment is by DuitNow QR on the next page. We hold your coffee while you pay.',
+  payInfo: 'Payment is by DuitNow on the next page. We hold your coffee while you pay.',
 };
 
 export const order = {
@@ -75,8 +75,9 @@ export const order = {
     completed: 'Completed. Thank you.',
     cancelled: 'Cancelled',
   } as Record<string, string>,
-  payTitle: 'Pay by DuitNow QR',
+  payTitle: 'Pay by DuitNow',
   payStep1: 'Scan this QR code with your banking app.',
+  payStep1Transfer: 'Open your banking app and transfer to the account below.', // used when no QR image is set
   payStep2: (amount: string) => `Pay exactly ${amount}.`,
   payStep3: 'Type the payment reference from your banking app below.',
   payTo: 'Pay to',
@@ -99,7 +100,7 @@ export const terms = {
   sections: [
     ['About us', `This website is operated by ${business.legal}, trading as ${business.name}, ${business.address}.`],
     ['Orders', 'An order is accepted when we confirm your payment. Prices are in Malaysian Ringgit (RM). We can refuse or cancel an order if a product is not available or if a price is clearly wrong. In that case we refund any payment in full.'],
-    ['Payment', 'Payment is by DuitNow QR. After you pay, type your payment reference on your order page. We hold the coffee in your order for a limited time, shown on your order page. If we do not receive a payment in that time, the order is cancelled.'],
+    ['Payment', 'Payment is by DuitNow. After you pay, type your payment reference on your order page. We hold the coffee in your order for a limited time, shown on your order page. If we do not receive a payment in that time, the order is cancelled.'],
     ['Pickup', `Pickup is free at ${business.address}. We tell you by email when your order is ready.`],
     ['Delivery', 'Delivery has a fee by postcode zone. The fee is shown before you place the order. Delivery times are estimates from the courier.'],
     ['Freshness', 'Coffee is a fresh food product. Each bag shows its roast date.'],

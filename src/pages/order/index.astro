@@ -39,10 +39,11 @@ import { order } from '../../content/site';
       parts.push(el('section', { class: 'card' },
         el('h2', {}, t.payTitle),
         el('ol', {},
-          el('li', {}, t.payStep1),
+          el('li', {}, pay.qr_url ? t.payStep1 : t.payStep1Transfer),
           el('li', {}, el('strong', {}, t.payStep2(rm(pay.amount_sen)))),
           el('li', {}, t.payStep3)),
-        el('p', {}, el('img', { class: 'qr', src: pay.qr_url, alt: 'DuitNow QR', width: 300, height: 300 })),
+        // An empty duitnow_qr_url setting means: no QR yet, pay by transfer to the account shown below.
+        ...(pay.qr_url ? [el('p', {}, el('img', { class: 'qr', src: pay.qr_url, alt: 'DuitNow QR', width: 300, height: 300 }))] : []),
         el('p', {}, `${t.payTo}: `, el('strong', {}, pay.account_name)),
         el('p', {}, `${t.payBy}: `, el('strong', {}, dateTime(o.pay_by)), el('br'), el('span', { class: 'muted' }, t.payByNote)),
         el('form', {
