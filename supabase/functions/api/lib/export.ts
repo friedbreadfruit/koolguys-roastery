@@ -1,5 +1,5 @@
 // Daily backup: every table to CSV in Supabase Storage, bucket "backups", 14 days.
-import { db } from "./db.ts";
+import { db, rpc } from "./db.ts";
 import { toCsv } from "./csv.ts";
 
 const TABLES = [
@@ -8,10 +8,6 @@ const TABLES = [
   "notifications_log", "audit_log",
   "plans", "subscriptions", "allowance_grants", "allowance_ledger", "claims", "claim_items", "leads",
 ];
-// Pages of 1000 rows need a fixed order. All other tables have "id".
-const KEY: Record<string, string> = {
-  products: "sku", settings: "key", staff: "user_id", plans: "code", delivery_zones: "code",
-};
 const BUCKET = "backups";
 const KEEP_DAYS = 14;
 
@@ -20,15 +16,10 @@ const klDate = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: 
 export async function exportAll(): Promise<{ date: string; tables: Record<string, number>; removed: string[] }> {
   const date = klDate();
   const tables: Record<string, number> = {};
+  // One call = one snapshot, so that the tables always agree with each other.
+  const all = await rpc<Record<string, Record<string, unknown>[]>>("backup_snapshot", { p_tables: TABLES });
   for (const t of TABLES) {
-    // deno-lint-ignore no-explicit-any
-    const rows: any[] = [];
-    for (let from = 0;; from += 1000) {
-      const { data, error } = await db().from(t).select("*").order(KEY[t] ?? "id").range(from, from + 999);
-      if (error) throw new Error(`export ${t}: ${error.message}`);
-      rows.push(...(data ?? []));
-      if (!data || data.length < 1000) break;
-    }
+    const rows = all[t];
     const { error } = await db().storage.from(BUCKET)
       .upload(`${date}/${t}.csv`, new Blob([toCsv(t, rows)], { type: "text/csv" }), { upsert: true });
     if (error) throw new Error(`upload ${t}: ${error.message}`);

@@ -14,7 +14,7 @@ Stage 1 (shop, stock, POS) and Stage 2 (subscription) are built. The subscriptio
 | Message text | `supabase/functions/api/lib/content.ts` | Emails, Telegram, API error text |
 | Public API | `supabase/functions/api/` (one Edge Function) | Validation, rate limit, then one database function |
 | Database | `supabase/migrations/` | Tables, stock ledger, all money and stock rules |
-| Tests | `tests/` | 67 database tests (one is a full backup and restore) + 2 browser tests |
+| Tests | `tests/` | 70 database tests (one is a full backup and restore) + 2 browser tests |
 
 Rules built into the database:
 - Each stock change is ONE Postgres function. Stock cannot go below zero. `stock_movements`, `allowance_ledger` and `audit_log` are append-only.

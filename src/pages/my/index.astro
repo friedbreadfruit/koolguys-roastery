@@ -46,6 +46,7 @@ import { my } from '../../content/site';
       el('p', {}, el('strong', {}, claimNo(c.claim_no)), ` · ${dayText(c.requested_for)} · `, el('span', { class: 'tag' }, t.claimStatus[c.status])),
       el('ul', {}, ...c.items.map((i: any) => el('li', {}, `${i.qty} x ${i.name}${i.grind ? ` (${i.grind})` : ''}`))),
       open && c.method === 'pickup' && el('p', {}, `${ot.pickupAt}: ${business.address}`),
+      open && c.method === 'delivery' && el('p', {}, `${t.deliverTo}: ${[c.address?.line1, c.address?.line2, c.address?.postcode, c.address?.city, c.address?.state].filter(Boolean).join(', ')}`),
       c.tracking_no && el('p', {}, `${ot.tracking}: ${c.tracking_no}`),
       open && c.payment_status === 'due' && c.payment_ref_submitted && el('p', {}, t.claimReview),
       open && c.payment_status === 'due' && !c.payment_ref_submitted && el('details', { open: c.method === 'delivery' }, el('summary', {}, `${t.payClaim}: ${rm(c.due_sen)}`),

@@ -79,4 +79,42 @@ begin
                             'token', public._issue_order_token(v_order.id));
 end $$;
 
+-- Same result as before, but the products are locked in SKU order before the first cancel,
+-- so that the job and a web order with two coffees cannot block each other.
+create or replace function public.release_unpaid_orders(p_now timestamptz default now()) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  v_hours integer := public._setting_int('unpaid_order_release_hours', 24);
+  v_ids   uuid[];
+  v_id    uuid;
+begin
+  select array_agg(x.id order by x.created_at) into v_ids from (
+    select id, created_at from public.orders
+    where status = 'pending_payment' and channel = 'web' and payment_ref is null
+      and created_at < p_now - make_interval(hours => v_hours)
+    order by created_at for update skip locked) x;
+  if v_ids is null then return 0; end if;
+  perform 1 from public.products
+  where sku in (select i.sku from public.order_items i where i.order_id = any(v_ids)) order by sku for update;
+  foreach v_id in array v_ids loop
+    perform public._cancel_order(v_id, 'unpaid_timeout');
+  end loop;
+  return cardinality(v_ids);
+end $$;
+-- The daily backup. One call = one snapshot: an order during the backup is in all tables or in none.
+create or replace function public.backup_snapshot(p_tables text[]) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  t      text;
+  v_rows jsonb;
+  v_out  jsonb := '{}'::jsonb;
+begin
+  foreach t in array p_tables loop
+    if not exists (select 1 from pg_tables where schemaname = 'public' and tablename = t) then perform public._fail('NOT_FOUND', t); end if;
+    execute format('select coalesce(jsonb_agg(to_jsonb(x)), ''[]''::jsonb) from public.%I x', t) into v_rows;
+    v_out := v_out || jsonb_build_object(t, v_rows);
+  end loop;
+  return v_out;
+end $$;
+
 select public._lock_down();

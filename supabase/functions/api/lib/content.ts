@@ -97,6 +97,7 @@ function customerMessage(event: string, ctx: Ctx): { subject: string; body: stri
       return c && {
         subject: `Booking ${claimNo(c.claim_no)} received`,
         body: `We received your booking ${claimNo(c.claim_no)} for ${day(c.requested_for)} (${c.method}).\n\n${lines}` +
+          (c.method === "delivery" ? `\n\nDelivery to: ${[c.address?.line1, c.address?.line2, c.address?.postcode, c.address?.city, c.address?.state].filter(Boolean).join(", ")}` : "") +
           (c.due_sen > 0
             ? `\n\nTo pay: ${rm(c.due_sen)}. ` + (c.method === "delivery"
               ? "Pay on your page before we ship."
@@ -139,6 +140,7 @@ function subscriptionEmail(event: string, ctx: Ctx): { subject: string; text: st
   const s = ctx.subscription;
   const no = subNo(s.sub_no);
   const link = ctx.token ? `${ctx.site_url}/my/${ctx.token}` : "";
+  if (event === "sub_received" && !link) return null;   // paid, cancelled or replaced before this email went out
   const plan = `${s.plan_name}: ${bags(s.bags_per_month)} each month, ${s.months} ${s.months === 1 ? "month" : "months"}, ${rm(s.total_sen)}`;
   switch (event) {
     case "sub_received":
@@ -258,7 +260,8 @@ export function telegramFor(event: string, ctx: Ctx): string | null {
     case "claim_cancelled":
       return `Claim ${claimNo(p.claim_no)} is cancelled by the customer.\n${ctx.site_url}/pos/bookings/`;
     case "claim_paid_expired":
-      return `Claim ${claimNo(p.claim_no)} was not collected before the last day and is cancelled. The customer already paid ${rm(p.due_sen)}. Decide about this money.\n${ctx.site_url}/pos/bookings/`;
+      return `Claim ${claimNo(p.claim_no)} was not collected before the last day and is cancelled. ` +
+        (p.confirmed ? `The customer already paid ${rm(p.due_sen)}. Decide about this money.` : `The customer sent a payment reference for ${rm(p.due_sen)} that nobody confirmed. Check the bank first.`) + `\n${ctx.site_url}/pos/bookings/`;
     case "claim_ref_submitted":
       return `Payment reference submitted for claim ${claimNo(p.claim_no)}. Check the bank and confirm.\n${ctx.site_url}/pos/bookings/`;
     case "low_stock":

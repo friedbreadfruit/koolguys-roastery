@@ -256,6 +256,9 @@ test('the browser cannot set a price; both checkboxes are required; the same key
   const other = await subscribe({ ...p, plan: 'HEAVY' });
   assert.equal(other.total_sen, 47600);
   assert.equal((await page(r.token)).pending[0].status, 'cancelled');
+  const typo = form({ email: 'typo@gmial.test' });
+  const t1 = await subscribe(typo), t2 = await subscribe({ ...typo, email: 'right@example.com' });
+  assert.notEqual(t1.sub_no, t2.sub_no, 'a corrected email makes a new plan');
   await fails(subscribe(form({ accept_expiry: false })), 'KG:NO_EXPIRY_CONSENT');
   await fails(subscribe(form({ consent: false })), 'KG:NO_CONSENT');
   await fails(subscribe(form({ plan: 'NOPE' })), 'KG:BAD_PLAN');
@@ -527,6 +530,39 @@ test('a stranger with the phone number of a subscriber cannot reach the page, al
   assert.equal((await page(same.token)).customer.phone, phone);
 });
 
+test('the same phone and the same email: only the mailbox gets the private link, not the browser', async () => {
+  const s = await buy();
+  const r = await subscribe(form({ phone: s.phone, name: 'Mallory', email: 'AINA@example.com' }));
+  const id = await val(admin, `select id from subscriptions where sub_no = $1`, [r.sub_no]);
+  await staff.query(`select pos_confirm_subscription($1)`, [id]);
+  assert.equal((await page(r.token)).customer, null);
+  const mail = await context('sub_activated', 'sub:' + id);
+  assert.equal(mail.to, 'AINA@example.com');
+  assert.deepEqual([(await page(mail.token)).customer.name, (await page(mail.token)).customer.bags_left], ['Aina Test', 8]);
+});
+
+test('a renewal from a leaked link does not keep its email after staff replace or block the link', async () => {
+  for (const fn of ['pos_reissue_customer_link', 'pos_revoke_customer_link']) {
+    const s = await buy();
+    const r = await subscribe(form({ phone: s.phone, name: 'Mallory', email: 'mallory@evil.test', link_token: s.token }));
+    const { token } = await val(staff, `select ${fn}($1)`, [s.customer]);
+    if (token) assert.equal((await page(token)).pending[0].sub_no, r.sub_no, 'the customer can still pay the renewal');
+    const id = await val(admin, `select id from subscriptions where sub_no = $1`, [r.sub_no]);
+    await staff.query(`select pos_confirm_subscription($1)`, [id]);
+    assert.deepEqual(await one(admin, `select name, email from customers where id = $1`, [s.customer]), { name: 'Aina Test', email: 'aina@example.com' });
+    assert.equal((await context('sub_activated', 'sub:' + id)).to, 'aina@example.com');
+  }
+});
+
+test('a booking sent again with another address is not reported as saved', async () => {
+  const sku = await beans();
+  const s = await buy();
+  const k = { idempotency_key: randomUUID(), method: 'delivery', delivery_fee_sen: 700 };
+  const a = await book(s.token, sku, 1, { ...k, address: { line1: '1 OLD', postcode: '43000' } });
+  assert.equal((await book(s.token, sku, 1, { ...k, address: { line1: '1 OLD', postcode: '43000' } })).id, a.id);
+  await fails(book(s.token, sku, 1, { ...k, address: { line1: '99 NEW', postcode: '88000' } }), 'KG:KEY_USED');
+});
+
 test('the first paid plan replaces an email from an unpaid form; staff can correct the email', async () => {
   const sku = await beans({ stock: 5 });
   const phone = newPhone();
@@ -613,7 +649,7 @@ test('at the expiry: a reference protects a delivery; a paid pickup is reported 
   await age(s.sub, 31); await tick();
   assert.equal(await val(admin, `select status from claims where id = $1`, [ref.id]), 'booked');
   assert.equal(await val(admin, `select status from claims where id = $1`, [pick.id]), 'cancelled');
-  assert.deepEqual((await sent('claim_paid_expired', 'staff_group')).filter((x) => x.ref === pick.id).map((x) => x.payload), [{ claim_no: pick.claim_no, due_sen: 500 }]);
+  assert.deepEqual((await sent('claim_paid_expired', 'staff_group')).filter((x) => x.ref === pick.id).map((x) => x.payload), [{ claim_no: pick.claim_no, due_sen: 500, confirmed: true }]);
   assert.deepEqual((await sent('claim_cancelled', 'customer:' + s.customer)).map((x) => x.channel), ['email', 'telegram']);
   // staff cancel the delivery after the last day: only if they accept the loss, and the message is true
   await fails(staff.query(`select pos_cancel_claim($1, 'broken')`, [ref.id]), 'KG:GRANT_EXPIRED');

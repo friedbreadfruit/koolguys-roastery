@@ -381,11 +381,12 @@ begin
     if v_sub.status <> 'pending_payment' then
       return jsonb_build_object('sub_no', v_sub.sub_no, 'total_sen', v_sub.total_sen, 'token', null);
     end if;
-    if (v_sub.plan_code = p->>'plan' and v_sub.term_months = (p->>'months')::integer) or v_sub.payment_ref is not null then
+    if (v_sub.plan_code = p->>'plan' and v_sub.term_months = (p->>'months')::integer
+        and lower(v_sub.contact_email) = lower(trim(p->>'email'))) or v_sub.payment_ref is not null then
       return jsonb_build_object('sub_no', v_sub.sub_no, 'total_sen', v_sub.total_sen,
                                 'token', public._issue_subscription_token(v_sub.id));
     end if;
-    -- the customer chose another plan before the second try: the first one is replaced
+    -- the customer changed the plan or the email before the second try: the first one is replaced
     update public.subscriptions set status = 'cancelled', cancelled_at = now(), cancel_reason = 'replaced',
            idempotency_key = null where id = v_sub.id;
   end if;
@@ -440,8 +441,9 @@ begin
 end $$;
 
 -- The bags always go to the customer with this phone number. The contact details and the link of the form
--- are trusted only if it is the first plan, a counter sale, a renewal from the private page, the same email,
--- or if staff checked that it is the same person.
+-- are trusted only if it is the first plan, a counter sale, a renewal from the private page,
+-- or if staff checked that it is the same person. The same email is not enough to trust the browser that
+-- sent the form: in that case the private link goes only to the mailbox (see notification_context).
 create function public._activate_subscription(p_sub uuid, p_staff uuid, p_same_person boolean) returns void
 language plpgsql security definer set search_path = public as $$
 declare
@@ -453,8 +455,7 @@ begin
   select * into v_sub from public.subscriptions where id = p_sub;
   select * into v_cust from public.customers where id = v_sub.customer_id for update;
   v_first := v_cust.subscriber_since is null;
-  v_ok := v_first or v_sub.via_link or v_sub.channel = 'pos' or p_same_person
-          or coalesce(lower(v_sub.contact_email) = lower(v_cust.email), false);
+  v_ok := v_first or v_sub.via_link or v_sub.channel = 'pos' or p_same_person;
   update public.subscriptions s set status = 'active', paid_at = now(), starts_at = now(), link_ok = v_ok,
     ends_at = (public._kl_date(now()) + s.term_months * s.validity_days + time '23:59:59') at time zone 'Asia/Kuala_Lumpur'
   where s.id = p_sub returning * into v_sub;
@@ -591,7 +592,8 @@ begin
        is distinct from
        (select jsonb_agg(jsonb_build_array(i.sku, i.grind, i.qty) order by i.sku, i.grind) from public._price_items(p->'items', false) i)
        or v_claim.method is distinct from p->>'method'
-       or (not v_now and v_claim.requested_for::text is distinct from p->>'requested_for') then
+       or (not v_now and v_claim.requested_for::text is distinct from p->>'requested_for')
+       or (v_claim.method = 'delivery' and v_claim.address is distinct from p->'address') then
       perform public._fail('KEY_USED');
     end if;
     return v_claim;
@@ -1083,6 +1085,10 @@ begin
   update public.access_tokens set revoked_at = now()
   where customer_id = p_customer and kind in ('customer', 'subscription') and revoked_at is null;
   delete from public.telegram_codes where customer_id = p_customer and used_at is null;
+  -- a renewal that waits for payment could come from the person who had the old link
+  update public.subscriptions s set contact_name = c.name, contact_email = c.email
+  from public.customers c
+  where c.id = p_customer and s.customer_id = c.id and s.status = 'pending_payment' and s.via_link;
 end $$;
 
 create function public.pos_reissue_customer_link(p_customer uuid) returns jsonb
@@ -1293,7 +1299,7 @@ begin
       perform public._cancel_claim(k.id, 'plan_expired', v_claim.payment_status = 'paid' or v_claim.payment_ref is not null);
       if v_claim.payment_status = 'paid' or v_claim.payment_ref is not null then
         perform public._enqueue('claim_paid_expired', 'staff_group', 'telegram', k.id::text,
-                                jsonb_build_object('claim_no', v_claim.claim_no, 'due_sen', v_claim.due_sen));
+                                jsonb_build_object('claim_no', v_claim.claim_no, 'due_sen', v_claim.due_sen, 'confirmed', v_claim.payment_status = 'paid'));
       end if;
     end loop;
     v_bal := public._grant_balance(r.id);
@@ -1381,6 +1387,11 @@ begin
       if (select s.status = 'pending_payment' or (s.status = 'active' and s.link_ok and c.link_blocked_at is null)
           from public.subscriptions s join public.customers c on c.id = s.customer_id where s.id = v_sub) then
         v_out := v_out || jsonb_build_object('token', public._issue_subscription_token(v_sub));
+      else
+        -- a renewal without the private link, but with the email of the subscriber: this mailbox gets the link
+        select c.* into v_cust from public.subscriptions s join public.customers c on c.id = s.customer_id
+        where s.id = v_sub and s.status = 'active' and c.link_blocked_at is null and lower(s.contact_email) = lower(c.email);
+        if found then v_out := v_out || jsonb_build_object('token', public._issue_customer_token(v_cust.id)); end if;
       end if;
     end if;
   elsif n.recipient like 'customer:%' then

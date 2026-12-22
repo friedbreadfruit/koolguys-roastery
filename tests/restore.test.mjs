@@ -10,8 +10,8 @@ import { restore } from '../scripts/restore.mjs';
 import { buildDatabase, connect, connectAs, one, val, newSku, newStaff, orderPayload, place, stock } from './helpers.mjs';
 
 const TABLES = [...readFileSync(new URL('../supabase/functions/api/lib/export.ts', import.meta.url), 'utf8').match(/const TABLES = \[([^\]]+)\]/)[1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
-/** The same JSON that the API of Supabase gives to the export. */
-const read = async (db, t) => (await db.query(`select to_jsonb(x) as r from public.${t} x`)).rows.map((x) => x.r);
+/** The same function that the export calls. */
+const read = async (db, t) => (await val(db, `select backup_snapshot($1)`, [[t]]))[t];
 const sorted = (rows) => rows.map((r) => JSON.stringify(r)).sort();
 
 test('a backup can be restored into a new project', async () => {
@@ -30,12 +30,10 @@ test('a backup can be restored into a new project', async () => {
 
   const all = (await admin.query(`select tablename from pg_tables where schemaname = 'public'`)).rows.map((r) => r.tablename);
   assert.deepEqual(all.filter((t) => !TABLES.includes(t)).sort(), ['rate_limits', 'telegram_codes'], 'each table with real data is in the backup');
-  const src = readFileSync(new URL('../supabase/functions/api/lib/export.ts', import.meta.url), 'utf8');
-  const keys = Object.fromEntries([...src.match(/const KEY[^{]*= \{([^}]+)\}/)[1].matchAll(/([a-z_]+): "([a-z_]+)"/g)].map((m) => [m[1], m[2]]));
-  for (const t of TABLES) await admin.query(`select 1 from public.${t} order by "${keys[t] ?? 'id'}"`);   // the sort column exists
   const dir = mkdtempSync(path.join(tmpdir(), 'kg-restore-'));
-  const before = {};
-  for (const t of TABLES) { before[t] = await read(admin, t); writeFileSync(path.join(dir, `${t}.csv`), toCsv(t, before[t])); }
+  const before = await val(server, `select backup_snapshot($1)`, [TABLES]);
+  await assert.rejects(staff.query(`select backup_snapshot('{customers}')`), /permission denied/);
+  for (const t of TABLES) { writeFileSync(path.join(dir, `${t}.csv`), toCsv(t, before[t])); }
   for (const c of [admin, server, staff]) await c.end();
 
   buildDatabase();                                    // the new project
