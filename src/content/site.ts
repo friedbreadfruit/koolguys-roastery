@@ -76,7 +76,8 @@ export const order = {
     cancelled: 'Cancelled',
   } as Record<string, string>,
   payTitle: 'Pay by DuitNow',
-  payStep1: 'Scan this QR code with your banking app.',
+  payStep1: 'Scan this QR code with your banking app. On a phone: save the QR image, then open it from the QR scan screen of your banking app.',
+  saveQr: 'Save QR image',
   payStep1Transfer: 'Open your banking app and transfer to the account below.', // used when no QR image is set
   payStep2: (amount: string) => `Pay exactly ${amount}.`,
   payStep3: 'Type the payment reference from your banking app below.',

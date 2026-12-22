@@ -43,7 +43,7 @@ import { order } from '../../content/site';
           el('li', {}, el('strong', {}, t.payStep2(rm(pay.amount_sen)))),
           el('li', {}, t.payStep3)),
         // An empty duitnow_qr_url setting means: no QR yet, pay by transfer to the account shown below.
-        ...(pay.qr_url ? [el('p', {}, el('img', { class: 'qr', src: pay.qr_url, alt: 'DuitNow QR', width: 300, height: 300 }))] : []),
+        ...(pay.qr_url ? [el('p', {}, el('img', { class: 'qr', src: pay.qr_url, alt: 'DuitNow QR', width: 300, height: 300 }), el('br'), el('a', { href: pay.qr_url, download: 'koolguys-duitnow-qr.png' }, t.saveQr))] : []),
         el('p', {}, `${t.payTo}: `, el('strong', {}, pay.account_name)),
         el('p', {}, `${t.payBy}: `, el('strong', {}, dateTime(o.pay_by)), el('br'), el('span', { class: 'muted' }, t.payByNote)),
         el('form', {
