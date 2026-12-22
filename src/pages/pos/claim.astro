@@ -1,0 +1,126 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+const t = pos.claim;
+---
+<Pos title={t.title}>
+  <form id="find">
+    <label for="q">{t.search}</label>
+    <div class="row"><input id="q" type="text" autocomplete="off" /><button type="submit">{t.find}</button><button type="button" class="secondary" id="scan">{t.scan}</button></div>
+  </form>
+  <video id="cam" playsinline muted hidden style="max-width:24rem;width:100%"></video>
+  <div id="results"></div>
+  <div id="customer"></div>
+</Pos>
+
+<script>
+  import jsQR from 'jsqr';
+  import { el, $, show, rm, dayText, claimNo, uuid } from '../../lib/client';
+  import { supabase } from '../../lib/client';
+  import { requireStaff, call, flash } from '../../lib/pos';
+  import { bookingCard } from '../../lib/bookings';
+  import { pos, my } from '../../content/site';
+  const t = pos.claim;
+  const q = $<HTMLInputElement>('#q'), cam = $<HTMLVideoElement>('#cam');
+  let grinds: string[] = [];
+
+  async function find(text: string) {
+    const list: any[] = await call('pos_find_customer', { p_q: text });
+    if (list.length === 1) { show($('#results')); return open(list[0].id); }
+    show($('#customer'));
+    show($('#results'), ...(list.length ? list.map((c) => el('p', {}, el('button', { type: 'button', class: 'secondary', onclick: () => { show($('#results')); open(c.id); } }, `${c.name} · ${c.phone}`))) : [el('p', {}, t.notFound)]));
+  }
+
+  // ---------------------------------------------------------------- camera
+  let stream: MediaStream | null = null;
+  function stop() { stream?.getTracks().forEach((x) => x.stop()); stream = null; cam.hidden = true; $('#scan').textContent = t.scan; }
+  async function scan() {
+    if (stream) return stop();
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+    catch { return flash(t.noCamera, true); }
+    cam.srcObject = stream; cam.hidden = false; $('#scan').textContent = t.stopScan;
+    await cam.play();
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    const look = () => {
+      if (!stream) return;
+      if (cam.videoWidth) {
+        canvas.width = cam.videoWidth; canvas.height = cam.videoHeight;
+        ctx.drawImage(cam, 0, 0);
+        const hit = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+        if (hit && /[a-f0-9]{64}/.test(hit.data)) { stop(); find(hit.data).catch(() => {}); return; }
+      }
+      setTimeout(look, 150);
+    };
+    look();
+  }
+
+  // ---------------------------------------------------------------- one customer
+  async function open(id: string) {
+    const c = await call('pos_customer_view', { p_customer: id });
+    let lines: { sku: string; name: string; topUp: number; qty: number; grind: string }[] = [];
+    let key = uuid();
+    const list = el('div'), due = el('div');
+    const total = () => lines.reduce((n, l) => n + l.qty, 0);
+
+    function draw() {
+      const owed = lines.reduce((n, l) => n + l.qty * l.topUp, 0);   // display only; the server calculates the real amount
+      show(due, owed > 0 && el('fieldset', {}, el('legend', {}, `${t.topUp}: ${rm(owed)}`),
+        el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'pm', value: 'cash', checked: true }), pos.sale.cash),
+        el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'pm', value: 'duitnow' }), pos.sale.duitnow)));
+      if (!lines.length) return show(list, el('p', { class: 'muted' }, t.empty));
+      show(list, el('ul', { class: 'plain' }, ...lines.map((l, i) => el('li', { class: 'card' }, el('strong', {}, l.name),
+        el('div', { class: 'row' },
+          el('button', { type: 'button', class: 'secondary', 'aria-label': 'Less', onclick: () => { l.qty--; if (l.qty < 1) lines.splice(i, 1); draw(); } }, '−'),
+          el('strong', {}, String(l.qty)),
+          el('button', { type: 'button', class: 'secondary', 'aria-label': 'More', disabled: total() >= c.bags_left, onclick: () => { l.qty++; draw(); } }, '+'),
+          el('select', { 'aria-label': 'Grind', onchange: (e: Event) => { l.grind = (e.target as HTMLSelectElement).value; } }, ...grinds.map((g) => el('option', { value: g, selected: g === l.grind }, g))))))));
+    }
+
+    const submit = el('button', { type: 'button', onclick: async () => {
+      submit.disabled = true;
+      try {
+        const n = total();
+        const r = await call('pos_claim_now', { p_customer: id, p: {
+          idempotency_key: key,   // a double tap makes one claim
+          items: lines.map(({ sku, qty, grind }) => ({ sku, qty, grind })),
+          payment_method: (document.querySelector('input[name=pm]:checked') as HTMLInputElement | null)?.value ?? null,
+        } });
+        await open(id);
+        flash(t.done(claimNo(r.claim_no), n, c.bags_left - n));
+      } catch { submit.disabled = false; key = uuid(); }
+    } }, t.submit);
+
+    const grants = c.subscriptions.filter((s: any) => s.status === 'active').flatMap((s: any) => s.grants.filter((g: any) => g.open)
+      .map((g: any) => el('li', {}, `${s.plan_name}${s.months > 1 ? `, ${my.month(g.month_no, s.months)}` : ''}: `, el('strong', {}, my.grant(g.left, g.bags)), '. ', my.expires(dayText(g.expires_at), g.days_left))));
+    const openClaims = c.claims.filter((x: any) => ['booked', 'ready'].includes(x.status));
+    const past = c.claims.filter((x: any) => !['booked', 'ready'].includes(x.status)).slice(0, 10);
+
+    show($('#customer'),
+      el('h2', {}, `${c.name} · ${c.phone}`),
+      el('p', {}, el('strong', { id: 'left', style: 'font-size:1.6rem' }, t.left(c.bags_left))),
+      el('ul', {}, ...grants),
+      openClaims.length > 0 && el('section', {}, el('h2', {}, t.open), ...openClaims.map((x: any) => bookingCard({ ...x, customer: c }, () => open(id)))),
+      c.bags_left > 0 && el('div', { class: 'split' },
+        el('section', {}, el('div', { class: 'tiles' }, ...c.coffees.map((p: any) => el('button', { type: 'button', disabled: p.available < 1, onclick: () => {
+          if (total() >= c.bags_left) return flash(t.over, true);
+          const found = lines.find((l) => l.sku === p.sku && l.grind === grinds[0]);
+          if (found) found.qty++; else lines.push({ sku: p.sku, name: p.name, topUp: p.top_up_sen, qty: 1, grind: grinds[0] });
+          draw();
+        } }, el('strong', {}, p.name), el('br'), [p.available < 1 && t.noStock, p.top_up_sen > 0 && `+${rm(p.top_up_sen)}`].filter(Boolean).join(' · '))))),
+        el('section', {}, el('h2', {}, t.lines), list, due, el('p', { class: 'row' }, submit, el('button', { type: 'button', class: 'secondary', onclick: () => { lines = []; key = uuid(); draw(); } }, t.clear)))),
+      past.length > 0 && el('section', {}, el('h2', {}, my.historyTitle), el('ul', {}, ...past.map((x: any) => el('li', {}, `${claimNo(x.claim_no)} · ${dayText(x.requested_for)} · ${my.claimStatus[x.status]} · ${x.items.map((i: any) => `${i.qty} x ${i.name}`).join(', ')}`)))),
+      el('p', { class: 'row' },
+        el('button', { type: 'button', class: 'secondary', onclick: async () => { if (confirm(t.newLinkAsk)) { const r = await call('pos_reissue_customer_link', { p_customer: id }); prompt(t.linkIs, `${location.origin}/my/${r.token}`); } } }, t.newLink),
+        el('button', { type: 'button', class: 'secondary', onclick: async () => { if (confirm(t.revokeAsk)) { await call('pos_revoke_customer_link', { p_customer: id }); flash(t.revoked); } } }, t.revoke)));
+    draw();
+  }
+
+  requireStaff().then(async () => {
+    const { data } = await supabase.from('settings').select('value').eq('key', 'grind_options').single();
+    grinds = data?.value ?? [];
+    $('#find').addEventListener('submit', (e) => { e.preventDefault(); find(q.value).catch(() => {}); });
+    $('#scan').addEventListener('click', scan);
+    const id = new URLSearchParams(location.search).get('id');
+    if (id) open(id).catch(() => {}); else q.focus();
+  });
+</script>

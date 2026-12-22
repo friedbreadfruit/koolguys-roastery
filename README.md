@@ -1,7 +1,7 @@
 # Kool Guys Coffee Roastery - technical core
 
-One Supabase database, one web app: public shop + staff POS at `/pos`.
-Stage 1 (shop, stock, POS) is built. Stage 2 (subscription) and Stage 3 (enquiry pages) are not built yet.
+One Supabase database, one web app: public shop, bean subscription, staff POS at `/pos`.
+Stage 1 (shop, stock, POS) and Stage 2 (subscription) are built. The subscription is closed until `subscription_enabled` = `true`. Stage 3 (enquiry pages) is not built yet.
 
 **Private repo.** `docs/*.pdf` is ignored by git because the plan contains costs and margins.
 
@@ -14,13 +14,13 @@ Stage 1 (shop, stock, POS) is built. Stage 2 (subscription) and Stage 3 (enquiry
 | Message text | `supabase/functions/api/lib/content.ts` | Emails, Telegram, API error text |
 | Public API | `supabase/functions/api/` (one Edge Function) | Validation, rate limit, then one database function |
 | Database | `supabase/migrations/` | Tables, stock ledger, all money and stock rules |
-| Tests | `tests/` | 25 database tests + 1 browser test |
+| Tests | `tests/` | 58 database tests + 2 browser tests |
 
 Rules built into the database:
-- Each stock change is ONE Postgres function. Stock cannot go below zero. `stock_movements` and `audit_log` are append-only.
+- Each stock change is ONE Postgres function. Stock cannot go below zero. `stock_movements`, `allowance_ledger` and `audit_log` are append-only.
 - The browser never sends a price. `place_order` and `pos_sale` read prices from `products`.
-- Row Level Security is on for every table. The public key reads active products and `shop_catalog()` only.
-- Customers have no password. A private link `SITE_URL/order/<token>`; only the token hash is stored.
+- Row Level Security is on for every table. The public key reads active products, `shop_catalog()` and `subscription_catalog()` only.
+- Customers have no password. Private links: `SITE_URL/order/<token>` (one order) and `SITE_URL/my/<token>` (subscription). Only the token hash is stored.
 
 ## Run and test on a computer
 
@@ -34,7 +34,13 @@ npm run dev
 npm test                  # needs a local Postgres where your user is a superuser
 ```
 
-Browser test. It writes to the LIVE project. Use it only before launch, then run `supabase/prelaunch_reset.sql`:
+Browser test of the subscription. It uses a LOCAL copy (Postgres, PostgREST, Deno) and no live data:
+
+```bash
+KG_POSTGREST=/path/to/postgrest KG_DENO=/path/to/deno node tests/e2e/stage2.e2e.mjs
+```
+
+Browser test of the shop. It writes to the LIVE project. Use it only before launch, then run `supabase/prelaunch_reset.sql`:
 
 ```bash
 npm run build && E2E_EMAIL=owner@example.com E2E_PASSWORD=... node tests/e2e/stage1.e2e.mjs
@@ -70,7 +76,7 @@ Live address: https://koolguys-roastery.ariffhelmy98.workers.dev (free plan).
 3. Project > Domains: `workers.dev` must be on.
 4. `site_url` in `/pos` > Settings must be the live address (it is in all customer links).
 
-`public/_redirects` sends `/order/<token>` to the order page.
+`public/_redirects` sends `/order/<token>` and `/my/<token>` to their pages.
 
 ## Email (Gmail for now)
 
@@ -80,14 +86,32 @@ Live address: https://koolguys-roastery.ariffhelmy98.workers.dev (free plan).
 
 Gmail limit: about 500 emails a day. To change provider (for example Resend): replace the body of `sendEmail()` in `supabase/functions/api/lib/adapters.ts`. Nothing else changes.
 
-## Telegram staff alerts
+## Telegram (staff alerts and customer reminders)
 
 1. In Telegram, talk to @BotFather: `/newbot`. Keep the token.
-2. Add the bot to the staff group. Send a message in the group. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and read `chat.id` (a negative number).
-3. Supabase secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_STAFF_CHAT_ID`.
-4. `/pos` > Settings > `notify_telegram_enabled` = `true`.
+2. Supabase secret: `TELEGRAM_BOT_TOKEN`.
+3. SQL Editor: `select public._call_api('telegram_setup');`. It connects the webhook (its secret is in Supabase Vault) and saves the bot name in `telegram_bot_username`.
+4. Add the bot to the staff group and send `/id` in the group. The bot answers with the chat ID (a negative number). Supabase secret: `TELEGRAM_STAFF_CHAT_ID`.
+5. `/pos` > Settings > `notify_telegram_enabled` = `true`.
 
-Alerts: new web order, payment reference submitted, low stock, daily summary at 09:00. They contain the order number and a POS link, never a phone number or address.
+Staff alerts: new order, new subscription, payment reference, booked claim, waitlist, low stock, daily summary at 09:00. They contain a number and a POS link, never a phone number or address.
+Customers: the button "Get reminders on Telegram" on the private page opens the bot with a one-time code (valid 1 hour). `/stop` turns the messages off.
+
+## Bean subscription
+
+Before you open it:
+1. Partners decide the Bad Habit price (`/pos` > Settings). The price of a plan = this price x bags x months, minus the discounts.
+2. Partners confirm terms clause 9, marked `[TO CONFIRM]` in `src/content/site.ts`. A lawyer checks the terms.
+3. Email works (the customer needs reminders and the private link).
+4. `/pos` > Settings > `subscription_enabled` = `true`. The page `/subscribe`, the card on the shop page and the terms section appear at once.
+
+How it works:
+- `/subscribe` > private page `/my/<token>` with the payment step > staff press "Mark paid" in `/pos` > Subscriptions > the same link shows the bags.
+- Month 1 starts at the payment. The next months start every `validity_days` days. The bags are valid to 23:59 on the last day.
+- A booking takes stock from the same shelf as the shop. If the shelf is empty, subscribers cannot book: watch `/pos` > Overview.
+- At the expiry, an open pickup is cancelled and its bags expire. A delivery that is paid, or that has a payment reference, stays open: we owe it.
+- A change of a plan or a setting applies to new plans only.
+- "Bags we owe" is money for coffee that you must still supply. Do not spend it as profit.
 
 ## Connect the domain
 
@@ -107,6 +131,12 @@ Alerts: new web order, payment reference submitted, low stock, daily summary at 
 | Delivery fees | `/pos` > Settings > Delivery fees. Empty = no delivery to that zone |
 | Business rules | `/pos` > Settings > Business rules. No redeploy |
 | Reissue a customer link | `/pos` > Orders > New customer link (the old link stops) |
+| Confirm a plan payment, sell a plan, waitlist | `/pos` > Subscriptions |
+| Give bags to a subscriber | `/pos` > Claim: scan the QR code, or search by phone |
+| Booked claims: ready, collected, shipped | `/pos` > Bookings |
+| Bags that we owe, WhatsApp reminders | `/pos` > Overview |
+| Reissue or block a subscriber link | `/pos` > Claim > customer > New customer link / Block link |
+| Plans, discounts | `/pos` > Settings > Subscription plans |
 | DuitNow QR | Replace `public/duitnow-qr.png`, commit, push |
 | New product | SQL: `insert into products (sku, name, type, size_g, price_sen, sort) values (...)` |
 
@@ -117,6 +147,9 @@ An unpaid web order is cancelled after `unpaid_order_release_hours` and its stoc
 | Job | Time (Malaysia) | Action |
 |---|---|---|
 | `kg-release-unpaid` | each hour | cancel unpaid orders, release stock |
+| `kg-release-unpaid-subs` | each hour | cancel unpaid plans, free the place |
+| `kg-subscription-tick` | each hour (00:12 closes the day) | start new months, expire bags, end plans |
+| `kg-expiry-reminders` | 09:05 | reminders at `reminder_days` before the expiry |
 | `kg-dispatch` | each minute | send queued notifications |
 | `kg-daily-summary` | 09:00 | Telegram summary |
 | `kg-daily-export` | 02:30 | all tables to CSV, bucket `backups`, 14 days |
@@ -126,8 +159,8 @@ An unpaid web order is cancelled after `unpaid_order_release_hours` and its stoc
 
 1. Supabase > Storage > `backups` > choose a date > download the CSV files.
 2. New project: run the migrations (not the seed).
-3. Table Editor > Import data from CSV, in this order: `products`, `staff` (create the auth users first), `settings`, `delivery_zones`, `delivery_zone_ranges`, `customers`, `orders`, `order_items`, `roast_batches`, `stock_movements`, `access_tokens`, `audit_log`, `notifications_log`.
-4. `select setval('order_no_seq', (select max(order_no) from orders));`
+3. Table Editor > Import data from CSV, in this order: `products`, `staff` (create the auth users first), `settings`, `delivery_zones`, `delivery_zone_ranges`, `customers`, `orders`, `order_items`, `roast_batches`, `stock_movements`, `plans`, `subscriptions`, `allowance_grants`, `claims`, `claim_items`, `allowance_ledger`, `leads`, `access_tokens`, `audit_log`, `notifications_log`.
+4. `select setval('order_no_seq', (select max(order_no) from orders));` Do the same for `subscription_no_seq` (`sub_no`) and `claim_no_seq` (`claim_no`).
 
 The free plan has no automatic backup. This export is the only one. Download a copy each week.
 
@@ -138,8 +171,8 @@ The free plan has no automatic backup. This export is the only one. Download a c
 | Payment gateway | `supabase/functions/api/lib/payment.ts`: add a provider with the same interface; add a webhook action that calls a function like `pos_confirm_payment` |
 | EasyParcel rates | Body of `getDeliveryFee()` in `lib/delivery.ts` |
 | WhatsApp notifications | `sendWhatsapp()` in `lib/adapters.ts`, then `notify_whatsapp_enabled` |
-| Subscription (Stage 2) | New migration: `plans`, `subscriptions`, `allowance_grants`, `allowance_ledger`, `claims`. Reason `claim` exists in the stock ledger. Run `select _lock_down();` at the end |
-| 6-month terms | Stage 2 design: a term is N monthly grants; allow `term_months = 6` |
+| 6-month terms | `/pos` > Settings > `subscription_terms`: add `{"months": 6, "discount_pct": 4}`. No code change |
+| Stage 3 enquiry pages | The `leads` table exists (types `wholesale`, `event`, `waitlist`; source `web` or `staff`) |
 | Green bean stock | `roast_batches.green_lot` exists; add a `green_lots` table and a ledger |
 
 After every migration that adds a table or function, run `select public._lock_down();`. It removes the default access that Supabase gives to public roles.

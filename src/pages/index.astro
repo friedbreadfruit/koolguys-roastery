@@ -1,11 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
-import { shop } from '../content/site';
+import { shop, subscribe } from '../content/site';
 ---
 <Base title={shop.title}>
   <h1>{shop.title}</h1>
   <p>{shop.intro}</p>
   <p id="msg" aria-live="polite"></p>
+  <p id="sub" class="card" hidden>{subscribe.shopCard} <a href="/subscribe/">{subscribe.shopCardLink}</a></p>
   <div id="products" class="cards"><p>{shop.loading}</p></div>
 </Base>
 
@@ -61,4 +62,5 @@ import { shop } from '../content/site';
     }));
   }
   load();
+  supabase.rpc('subscription_catalog').then(({ data }) => { $('#sub').hidden = !data?.enabled; });
 </script>

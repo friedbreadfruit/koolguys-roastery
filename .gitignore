@@ -7,3 +7,4 @@ dist/
 .wrangler/
 # internal: contains costs and margins
 docs/*.pdf
+dist-local/

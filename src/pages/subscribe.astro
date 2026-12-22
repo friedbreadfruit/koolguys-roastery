@@ -1,0 +1,116 @@
+---
+import Base from '../layouts/Base.astro';
+import { subscribe as t, cart } from '../content/site';
+---
+<Base title={t.title}>
+  <h1>{t.title}</h1>
+  <p>{t.intro}</p>
+  <div id="msg" aria-live="polite"><p>{t.loading}</p></div>
+  <form id="form" hidden novalidate>
+    <div id="choose">
+      <fieldset><legend>{t.chooseTerm}</legend><div id="terms"></div></fieldset>
+      <fieldset><legend>{t.choosePlan}</legend><div id="plans"></div></fieldset>
+      <div class="table-wrap"><table aria-live="polite"><tbody id="sum"></tbody></table></div>
+      <h2>{t.howTitle}</h2>
+      <ul id="how"></ul>
+    </div>
+
+    <h2>{t.detailsTitle}</h2>
+    <label for="name">{cart.name}</label>
+    <input id="name" name="name" type="text" autocomplete="name" required maxlength="120" />
+    <label for="phone">{cart.phone}</label>
+    <input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required aria-describedby="phone-hint" />
+    <p class="hint" id="phone-hint">{cart.phoneHint}</p>
+    <label for="email">{cart.email}</label>
+    <input id="email" name="email" type="email" autocomplete="email" required aria-describedby="email-hint" />
+    <p class="hint" id="email-hint">{t.emailHint}</p>
+    <!-- Honeypot. A person does not see or fill this field. -->
+    <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off" /></div>
+
+    <label class="inline" id="accept-row"><input type="checkbox" name="accept" id="accept" /> <span id="accept-text"></span></label>
+    <label class="inline"><input type="checkbox" name="consent" id="consent" required /> <span>{t.consent} <a href="/privacy/" target="_blank" rel="noopener">{cart.consentLink}</a>.</span></label>
+    <p class="muted" id="terms-note">{t.termsNote} <a href="/terms/#subscription" target="_blank" rel="noopener">Terms</a>.</p>
+    <p id="error" class="bad" role="alert"></p>
+    <p><button type="submit" id="submit">{t.submit}</button></p>
+  </form>
+</Base>
+
+<script>
+  import { supabase, api, ApiFail, el, $, show, rm, uuid } from '../lib/client';
+  import { subscribe as t } from '../content/site';
+
+  const form = $<HTMLFormElement>('#form');
+  const err = $('#error');
+  const field = (n: string) => form.elements.namedItem(n) as HTMLInputElement;
+  const q = new URLSearchParams(location.search);
+  let cat: any, plan = q.get('plan') ?? '', months = Number(q.get('months')) || 0;
+  let full = false;
+
+  function draw() {
+    const opts: any[] = cat.options;
+    const terms = [...new Map(opts.map((o) => [o.months, o.term_discount_pct])).entries()];
+    if (!opts.some((o) => o.months === months)) months = terms[0][0];
+    const plans = opts.filter((o) => o.months === months);
+    if (!plans.some((o) => o.plan === plan)) plan = (plans.find((o) => o.is_default) ?? plans[0]).plan;
+    const radio = (name: string, value: string, checked: boolean, pick: () => void, ...text: (Node | string)[]) =>
+      el('label', { class: 'inline' }, el('input', { type: 'radio', name, value, checked, onchange: () => { pick(); draw(); } }), el('span', {}, ...text));
+    show($('#terms'), ...terms.map(([m, d]) => radio('months', String(m), m === months, () => { months = m; }, t.term(m, d))));
+    show($('#plans'), ...plans.map((o) => radio('plan', o.plan, o.plan === plan, () => { plan = o.plan; },
+      el('strong', {}, t.plan(o.name, o.bags_per_month, months)), ` · ${rm(o.total_sen)} · ${rm(o.per_bag_sen)} / 200g`)));
+    const o = plans.find((x) => x.plan === plan);
+    const row = (h: string, v: string, strong = false) => el('tr', {}, el('th', { scope: 'row' }, h), el('td', { class: 'num' }, strong ? el('strong', {}, v) : v));
+    show($('#sum'), row(t.bags, String(o.bags_per_month * o.months)), row(t.perBag, rm(o.per_bag_sen)), row(t.full, rm(o.full_sen)),
+      row(t.saving, rm(o.saving_sen)), row(t.total, rm(o.total_sen), true));
+    show($('#how'), ...t.how(cat.validity_days, months, cat.claim_lead_hours, rm(cat.included_price_cap_sen)).map((x: string) => el('li', {}, x)));
+  }
+
+  function setFull() {   // no place left: the same form becomes the waitlist
+    full = true;
+    show($('#msg'), el('h2', {}, t.fullTitle), el('p', {}, t.fullText));
+    $('#accept-row').hidden = $('#terms-note').hidden = true;
+    $('#submit').textContent = t.waitSubmit;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    field('accept').required = !full;
+    if (!form.reportValidity()) return;
+    const btn = $<HTMLButtonElement>('#submit');
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = t.submitting;
+    // The same key goes with a second try after a network failure: one plan only.
+    const store = full ? 'kg_wait_key' : 'kg_sub_key';
+    const key = sessionStorage.getItem(store) ?? uuid();
+    sessionStorage.setItem(store, key);
+    try {
+      const r = await api(full ? 'waitlist' : 'subscribe', {
+        idempotency_key: key, plan, months, name: field('name').value, phone: field('phone').value, email: field('email').value,
+        website: field('website').value, consent: field('consent').checked, accept_expiry: field('accept').checked,
+      });
+      sessionStorage.removeItem(store);
+      if (full) { form.hidden = true; return show($('#msg'), el('p', { class: 'good' }, t.waitDone)); }
+      location.href = `/my/${r.token}`;
+    } catch (x) {
+      const code = x instanceof ApiFail ? x.code : '';
+      if (code && code !== 'SERVER_ERROR') sessionStorage.removeItem(store);
+      btn.disabled = false; btn.textContent = label;
+      if (code === 'SUBSCRIPTION_FULL') setFull();
+      err.textContent = (x as Error).message;
+    }
+  });
+
+  (async () => {
+    const { data } = await supabase.rpc('subscription_catalog');
+    if (!data) return show($('#msg'), el('p', { class: 'bad' }, t.loadError));
+    if (!data.enabled || !data.options.length) return show($('#msg'), el('p', {}, t.closed));
+    cat = data;
+    show($('#msg'));
+    draw();
+    $('#accept-text').textContent = t.acceptExpiry(cat.validity_days);
+    // "Renew" on the private page fills in the details.
+    try { for (const [k, v] of Object.entries(JSON.parse(sessionStorage.getItem('kg_prefill') ?? '{}'))) if (['name', 'phone', 'email'].includes(k) && v) field(k).value = String(v); } catch { /* empty form */ }
+    if (!cat.has_place && !q.has('renew')) setFull();
+    form.hidden = false;
+  })();
+</script>

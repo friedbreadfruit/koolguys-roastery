@@ -12,6 +12,10 @@ const t = pos.settings;
   <p class="hint">{t.deliveryHint}</p>
   <div class="table-wrap"><table><thead><tr><th>{t.feeZone}</th><th>{t.feeMin}</th><th>{t.feeIncluded}</th><th>{t.feeExtra}</th><th></th></tr></thead><tbody id="zones"></tbody></table></div>
 
+  <h2>{t.plansTitle}</h2>
+  <p class="hint">{t.plansHint}</p>
+  <div class="table-wrap"><table><thead><tr><th></th><th>{t.planBags}</th><th>{t.planDiscount}</th><th></th><th></th></tr></thead><tbody id="plans"></tbody></table></div>
+
   <h2>{t.rulesTitle}</h2>
   <p class="hint">{t.rulesHint}</p>
   <div class="table-wrap"><table><tbody id="rules"></tbody></table></div>
@@ -28,10 +32,11 @@ const t = pos.settings;
   const validMoney = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
 
   async function load() {
-    const [{ data: products }, { data: zones }, { data: rules }] = await Promise.all([
+    const [{ data: products }, { data: zones }, { data: rules }, { data: plans }] = await Promise.all([
       supabase.from('products').select('*').order('sort'),
       supabase.from('delivery_zones').select('*').order('sort'),
       supabase.from('settings').select('*').order('key'),
+      supabase.from('plans').select('*').order('sort'),
     ]);
 
     show($('#products'), ...(products ?? []).map((p) => {
@@ -54,6 +59,17 @@ const t = pos.settings;
         el('td', {}, el('button', { type: 'button', onclick: async () => {
           if (!validMoney(fee.value) || !validMoney(extra.value) || !/^[1-9][0-9]*$/.test(incl.value.trim())) return flash('Fee is not valid', true);
           await call('pos_set_delivery_fee', { p_zone: z.code, p_fee_sen: toSen(fee.value), p_included_bags: Number(incl.value), p_extra_sen: toSen(extra.value) ?? 0 });
+          flash(t.saved); load();
+        } }, t.save)));
+    }));
+
+    show($('#plans'), ...(plans ?? []).map((p) => {
+      const bags = el('input', { type: 'number', min: 1, step: 1, value: p.bags_per_month, 'aria-label': `${t.planBags} ${p.name}`, style: 'max-width:6rem' });
+      const pct = el('input', { type: 'number', min: 0, max: 99, step: '0.5', value: p.discount_pct, 'aria-label': `${t.planDiscount} ${p.name}`, style: 'max-width:6rem' });
+      const active = el('input', { type: 'checkbox', checked: p.active });
+      return el('tr', {}, el('td', {}, el('strong', {}, p.name)), el('td', {}, bags), el('td', {}, pct), el('td', {}, el('label', { class: 'inline' }, active, t.planActive)),
+        el('td', {}, el('button', { type: 'button', onclick: async () => {
+          await call('pos_set_plan', { p_code: p.code, p_patch: { bags_per_month: Number(bags.value), discount_pct: Number(pct.value), active: active.checked } });
           flash(t.saved); load();
         } }, t.save)));
     }));

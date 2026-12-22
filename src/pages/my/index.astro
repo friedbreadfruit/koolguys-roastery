@@ -1,0 +1,141 @@
+---
+import Base from '../../layouts/Base.astro';
+import { my } from '../../content/site';
+---
+<Base title={my.title} noindex>
+  <h1>{my.title}</h1>
+  <div id="flash" aria-live="polite"></div>
+  <div id="my"><p>{my.loading}</p></div>
+</Base>
+
+<script>
+  import QRCode from 'qrcode';
+  import { api, el, $, show, rm, dayText, claimNo, subNo, uuid } from '../../lib/client';
+  import { payBox } from '../../lib/pay';
+  import { my as t, cart, order as ot, business } from '../../content/site';
+
+  // Private link: /my/<token>. (?t=<token> also works, for local preview.)
+  const token = location.pathname.split('/').filter(Boolean)[1] ?? new URLSearchParams(location.search).get('t') ?? '';
+  const box = $('#my');
+  let page: any;
+
+  const say = (text: string, bad = false) => show($('#flash'), text && el('p', { class: bad ? 'bad' : 'good', role: 'status' }, text));
+  const pay = (over: any) => payBox({ qr_url: page.payment.qr_url, account_name: page.payment.account_name, ...over });
+
+  function pendingCard(s: any): Node {
+    const head = el('p', {}, el('strong', {}, `${t.sub} ${subNo(s.sub_no)}`), ` – ${s.plan_name}, ${rm(s.total_sen)}`);
+    if (s.status === 'cancelled') return el('section', { class: 'card' }, head, el('p', {}, t.cancelled));
+    return el('div', {}, head, el('p', {}, el('span', { class: 'tag' }, s.payment_ref_submitted ? t.waitReview : t.waitPay)),
+      pay({ amount_sen: s.total_sen, pay_by: s.payment_ref_submitted ? null : s.pay_by,
+        send: async (ref: string) => { await api('sub_payment_ref', { token, sub_id: s.id, ref }); await load(); say(ot.refSent); } }));
+  }
+
+  function planCard(s: any): Node {
+    return el('section', { class: 'card' },
+      el('h2', {}, `${s.plan_name} (${subNo(s.sub_no)})`),
+      s.status === 'ended' && el('p', {}, el('span', { class: 'tag' }, t.ended)),
+      el('ul', {}, ...s.grants.map((g: any) => el('li', {}, s.months > 1 ? `${t.month(g.month_no, s.months)}: ` : '',
+        g.open ? el('span', {}, el('strong', {}, t.grant(g.left, g.bags)), '. ', t.expires(dayText(g.expires_at), g.days_left)) : t.expired))),
+      s.next_grant_on && el('p', {}, t.next(dayText(s.next_grant_on))));
+  }
+
+  function claimCard(c: any): Node {
+    const open = c.status === 'booked' || c.status === 'ready';
+    return el('li', { class: 'card' },
+      el('p', {}, el('strong', {}, claimNo(c.claim_no)), ` · ${dayText(c.requested_for)} · `, el('span', { class: 'tag' }, t.claimStatus[c.status])),
+      el('ul', {}, ...c.items.map((i: any) => el('li', {}, `${i.qty} x ${i.name}${i.grind ? ` (${i.grind})` : ''}`))),
+      open && c.method === 'pickup' && el('p', {}, `${ot.pickupAt}: ${business.address}`),
+      c.tracking_no && el('p', {}, `${ot.tracking}: ${c.tracking_no}`),
+      open && c.payment_status === 'due' && c.payment_ref_submitted && el('p', {}, t.claimReview),
+      open && c.payment_status === 'due' && !c.payment_ref_submitted && el('details', { open: c.method === 'delivery' }, el('summary', {}, `${t.payClaim}: ${rm(c.due_sen)}`),
+        pay({ title: ot.payTitle, note: t.payClaimNote[c.method], amount_sen: c.due_sen,
+          send: async (ref: string) => { await api('claim_payment_ref', { token, claim_id: c.id, ref }); await load(); say(ot.refSent); } })),
+      c.status === 'booked' && c.payment_status !== 'paid' && !c.payment_ref_submitted && el('p', {}, el('button', { type: 'button', class: 'secondary', onclick: async () => {
+        if (!confirm(t.cancelAsk)) return;
+        try { await api('claim_cancel', { token, claim_id: c.id }); await load(); say(t.cancelDone); } catch (e) { say((e as Error).message, true); }
+      } }, t.cancel)));
+  }
+
+  function bookForm(): Node {
+    const c = page.customer, coffees: any[] = page.coffees, cfg = page.config;
+    const stocked = coffees.filter((x) => x.available > 0);
+    if (!stocked.length) return el('section', {}, el('h2', {}, t.bookTitle), el('p', {}, t.noCoffee));
+    const last = c.subscriptions.flatMap((s: any) => s.grants).filter((g: any) => g.open && g.left > 0).map((g: any) => g.expires_at).sort().pop();
+    const lastDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date(last));
+    let lines = [{ sku: stocked[0].sku, grind: cfg.grind_options[0], qty: 1 }];
+    let method = 'pickup', key = uuid();
+    const list = el('div'), sum = el('p', { 'aria-live': 'polite' }), err = el('p', { class: 'bad', role: 'alert' });
+    const f = (id: string, label: string, attrs: any = {}) => el('div', {}, el('label', { htmlFor: id }, label), el('input', { id, type: 'text', ...attrs }));
+    const address = el('div', { hidden: true }, f('line1', cart.address1, { maxLength: 200, autocomplete: 'address-line1' }), f('line2', cart.address2, { maxLength: 200, autocomplete: 'address-line2' }),
+      f('postcode', cart.postcode, { maxLength: 5, inputMode: 'numeric', autocomplete: 'postal-code', onchange: () => quote() }), f('city', cart.city, { maxLength: 80, autocomplete: 'address-level2' }), f('state', cart.state, { maxLength: 80, autocomplete: 'address-level1' }));
+    const date = el('input', { id: 'date', type: 'date', required: true, min: cfg.first_date, max: lastDay, 'aria-describedby': 'date-hint' });
+    const v = (id: string) => address.querySelector<HTMLInputElement>('#' + id)!.value.trim();
+    const input = () => ({ token, items: lines, method, address: { line1: v('line1'), line2: v('line2'), postcode: v('postcode'), city: v('city'), state: v('state') } });
+
+    async function quote() {   // the server calculates the amount
+      sum.textContent = ''; err.textContent = '';
+      if (method === 'delivery' && !/^[0-9]{5}$/.test(v('postcode'))) return;
+      try {
+        const q = await api('claim_quote', input());
+        sum.replaceChildren(el('strong', {}, q.due_sen ? t.due(rm(q.due_sen)) : t.nothingDue),
+          q.due_sen ? ` (${[q.top_up_sen && `${t.topUpLine} ${rm(q.top_up_sen)}`, q.delivery_fee_sen && `${t.deliveryLine} ${rm(q.delivery_fee_sen)}`].filter(Boolean).join(' + ')})` : '');
+      } catch (e) { err.textContent = (e as Error).message; }
+    }
+    function drawLines() {
+      show(list, ...lines.map((l, i) => el('div', { class: 'card' },
+        el('label', { htmlFor: `sku${i}` }, t.coffee),
+        el('select', { id: `sku${i}`, onchange: (e: Event) => { l.sku = (e.target as HTMLSelectElement).value; quote(); } },
+          ...coffees.map((x) => el('option', { value: x.sku, selected: x.sku === l.sku, disabled: x.available < 1 }, x.name + (x.top_up_sen ? t.topUp(rm(x.top_up_sen)) : '') + (x.available < 1 ? t.soldOut : '')))),
+        el('label', { htmlFor: `grind${i}` }, t.grind),
+        el('select', { id: `grind${i}`, onchange: (e: Event) => { l.grind = (e.target as HTMLSelectElement).value; } }, ...cfg.grind_options.map((g: string) => el('option', { value: g, selected: g === l.grind }, g))),
+        el('label', { htmlFor: `qty${i}` }, t.qty),
+        el('input', { id: `qty${i}`, type: 'number', min: 1, max: c.bags_left, value: l.qty, onchange: (e: Event) => { l.qty = Math.max(1, Math.round(Number((e.target as HTMLInputElement).value)) || 1); quote(); } }),
+        lines.length > 1 && el('p', {}, el('button', { type: 'button', class: 'secondary', onclick: () => { lines.splice(i, 1); drawLines(); quote(); } }, t.removeLine)))));
+    }
+    const radio = (value: string, label: string, disabled = false) => el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'method', value, checked: value === method, disabled,
+      onchange: () => { method = value; address.hidden = value !== 'delivery'; quote(); } }), el('span', {}, label));
+    const btn = el('button', { type: 'submit' }, t.bookSubmit);
+    drawLines(); quote();
+    return el('section', {}, el('h2', {}, t.bookTitle), el('p', {}, t.bookText),
+      el('form', { noValidate: true, onsubmit: async (e: Event) => {
+        e.preventDefault(); err.textContent = '';
+        for (const id of ['line1', 'postcode']) address.querySelector<HTMLInputElement>('#' + id)!.required = method === 'delivery';
+        if (!(e.target as HTMLFormElement).reportValidity()) return;
+        btn.disabled = true;
+        try { const r = await api('claim_book', { ...input(), requested_for: date.value, idempotency_key: key }); await load(); say(t.booked(claimNo(r.claim.claim_no))); scrollTo(0, 0); }
+        catch (x) { err.textContent = (x as Error).message; btn.disabled = false; if ((x as any).code && (x as any).code !== 'SERVER_ERROR') key = uuid(); }
+      } }, list,
+        c.bags_left > 1 && el('p', {}, el('button', { type: 'button', class: 'secondary', onclick: () => { lines.push({ sku: stocked[0].sku, grind: cfg.grind_options[0], qty: 1 }); drawLines(); quote(); } }, t.addLine)),
+        el('fieldset', {}, el('legend', {}, t.method), radio('pickup', cart.pickup), radio('delivery', cart.deliveryOption + (cfg.delivery_available ? '' : ` – ${cart.deliveryOff}`), !cfg.delivery_available)),
+        address, el('label', { htmlFor: 'date' }, t.date), date, el('p', { class: 'hint', id: 'date-hint' }, t.dateHint(dayText(cfg.first_date))),
+        sum, err, el('p', {}, btn)));
+  }
+
+  async function load() {
+    try { page = await api('my_page', { token }); }
+    catch (e) { return show(box, el('p', {}, (e as any).code === 'LINK_NOT_FOUND' ? t.notFound : (e as Error).message)); }
+    const c = page.customer;
+    const parts: (Node | string | false | null)[] = page.pending.map(pendingCard);
+    if (c) {
+      const active = c.subscriptions.filter((s: any) => s.status === 'active');
+      const newest = c.subscriptions[0];
+      parts.push(el('p', {}, t.hello(c.name)), el('p', {}, el('strong', { id: 'left', style: 'font-size:1.6rem' }, c.bags_left ? t.left(c.bags_left) : t.noneLeft)), ...active.map(planCard));
+      if (active.length) {
+        const img = el('img', { class: 'qr', alt: t.qrTitle, width: 256, height: 256 });
+        QRCode.toDataURL(`${location.origin}/my/${token}`, { width: 512, margin: 2 }).then((src) => { img.src = src; });
+        parts.push(el('section', {}, el('h2', {}, t.qrTitle), el('p', {}, t.qrText), img, el('p', { class: 'muted' }, t.qrPrivate)));
+      }
+      if (c.bags_left) parts.push(bookForm());
+      if (page.config.telegram_available) parts.push(el('section', {}, el('h2', {}, t.tgTitle), c.telegram ? el('p', {}, t.tgOn)
+        : el('div', {}, el('button', { type: 'button', onclick: async () => { try { location.href = (await api('telegram_code', { token })).url; } catch (e) { say((e as Error).message, true); } } }, t.tgButton), el('p', { class: 'hint' }, t.tgHint))));
+      parts.push(el('section', {}, el('h2', {}, t.historyTitle), c.claims.length ? el('ul', { class: 'plain' }, ...c.claims.map(claimCard)) : el('p', {}, t.none)));
+      if (newest) parts.push(el('section', {}, el('h2', {}, t.renew), el('p', {}, t.renewText), el('button', { type: 'button', onclick: () => {
+        sessionStorage.setItem('kg_prefill', JSON.stringify({ name: c.name, phone: c.phone, email: c.email }));
+        location.href = `/subscribe/?plan=${encodeURIComponent(newest.plan)}&months=${newest.months}&renew=1`;
+      } }, t.renew)));
+    }
+    show(box, ...parts);
+  }
+
+  if (/^[a-f0-9]{64}$/.test(token)) load(); else show(box, el('p', {}, t.notFound));
+</script>

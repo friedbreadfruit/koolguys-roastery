@@ -1,0 +1,31 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+const t = pos.dashboard;
+---
+<Pos title={t.title}>
+  <div class="table-wrap"><table><tbody id="numbers"></tbody></table></div>
+  <p id="short" class="bad" hidden>{t.short}</p>
+  <h2>{t.expiring}</h2><div id="expiring" class="table-wrap"></div>
+  <h2>{t.roast}</h2><div id="roast" class="table-wrap"></div>
+</Pos>
+
+<script>
+  import { el, $, show, dayText } from '../../lib/client';
+  import { requireStaff, call } from '../../lib/pos';
+  import { pos } from '../../content/site';
+  const t = pos.dashboard;
+  const table = (head: string[], rows: (Node | string)[][]) => el('table', {}, el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', {}, c))))));
+
+  requireStaff().then(async () => {
+    const d = await call('pos_dashboard');
+    show($('#numbers'), ...([[t.subscribers, `${d.subscribers} / ${d.max_subscribers}`], [t.toConfirm, d.to_confirm], [t.unclaimed, d.bags_unclaimed], [t.booked, d.bags_booked], [t.future, d.bags_future], [t.stock, d.plan_stock]] as [string, any][])
+      .map(([h, v]) => el('tr', {}, el('th', { scope: 'row' }, h), el('td', { class: 'num' }, el('strong', {}, String(v))))));
+    $('#short').hidden = d.plan_stock >= d.bags_unclaimed;
+    show($('#expiring'), d.expiring.length ? table([t.customer, t.bags, t.left, ''], d.expiring.map((x: any) => [
+      el('a', { href: `/pos/claim/?id=${x.customer_id}` }, x.name), String(x.bags), String(x.days_left),
+      // No WhatsApp API: the link opens WhatsApp with the text filled in. Staff press send.
+      el('a', { href: `https://wa.me/${x.phone.slice(1)}?text=${encodeURIComponent(t.message(x.name, x.bags, dayText(x.expires_at)))}`, target: '_blank', rel: 'noopener' }, t.whatsapp)])) : el('p', {}, t.expiringNone));
+    show($('#roast'), d.to_roast.length ? table([t.day, t.coffee, t.bags], d.to_roast.map((x: any) => [dayText(x.date), `${x.name}${x.grind ? ` (${x.grind})` : ''}`, String(x.bags)])) : el('p', {}, t.roastNone));
+  });
+</script>

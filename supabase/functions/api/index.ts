@@ -1,5 +1,8 @@
 // Kool Guys public API. One Edge Function, one action for each call.
-//   POST { action: "quote" | "create_order" | "order_status" | "payment_ref" | "job", ... }
+//   Shop:         quote, create_order, order_status, payment_ref
+//   Subscription: subscribe, waitlist, my_page, sub_payment_ref, claim_quote, claim_book,
+//                 claim_cancel, claim_payment_ref, telegram_code
+//   Machines:     job (pg_cron), Telegram webhook (secret header)
 // All public writes come through here: validation, rate limit, then ONE database function.
 import { ApiError, clientIp, cors, json, normalisePhone } from "./lib/http.ts";
 import { rateLimit, rpc } from "./lib/db.ts";
@@ -8,6 +11,7 @@ import { CartItem, getDeliveryFee } from "./lib/delivery.ts";
 import { provider as payment } from "./lib/payment.ts";
 import { dispatch } from "./lib/notify.ts";
 import { exportAll } from "./lib/export.ts";
+import { isTelegramCall, setupTelegram, telegramWebhook } from "./lib/telegram.ts";
 
 // deno-lint-ignore no-explicit-any
 type Body = Record<string, any>;
@@ -99,12 +103,124 @@ async function paymentRef(body: Body, ip: string) {
   return { ok: true };
 }
 
+// ---------------------------------------------------------------- subscription
+
+const TOKEN = /^[a-f0-9]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function linkToken(body: Body): string {
+  const token = String(body.token ?? "");
+  if (!TOKEN.test(token)) throw new ApiError("LINK_NOT_FOUND", 404);
+  return token;
+}
+function id(v: unknown): string {
+  if (!UUID.test(String(v ?? ""))) throw new ApiError("BAD_REQUEST");
+  return String(v);
+}
+
+/** The checks that each public form has: honeypot, consent, phone, idempotency key. */
+function cleanPerson(body: Body) {
+  if (String(body.website ?? "") !== "") throw new ApiError("BAD_REQUEST");
+  const phone = normalisePhone(body.phone);
+  if (!phone) throw new ApiError("BAD_PHONE");
+  if (body.consent !== true) throw new ApiError("NO_CONSENT");
+  const key = String(body.idempotency_key ?? "");
+  if (!/^[A-Za-z0-9-]{16,80}$/.test(key)) throw new ApiError("BAD_IDEMPOTENCY_KEY");
+  return {
+    idempotency_key: key, phone, consent: true,
+    name: String(body.name ?? "").trim().slice(0, 120),
+    email: String(body.email ?? "").trim().slice(0, 200),
+    plan: String(body.plan ?? "").slice(0, 20),
+  };
+}
+
+async function subscribe(body: Body, ip: string) {
+  const person = cleanPerson(body);
+  await rateLimit(`subscribe:${ip}`, 10, 3600);
+  const months = Number(body.months);
+  if (!Number.isInteger(months)) throw new ApiError("BAD_PLAN");
+  const r = await rpc("subscribe", { p: { ...person, months, accept_expiry: body.accept_expiry === true } });
+  background(dispatch());
+  return r;
+}
+
+async function waitlist(body: Body, ip: string) {
+  const person = cleanPerson(body);
+  await rateLimit(`waitlist:${ip}`, 5, 3600);
+  const r = await rpc("join_waitlist", { p: person });
+  background(dispatch());
+  return r;
+}
+
+async function myPage(body: Body, ip: string) {
+  await rateLimit(`status:${ip}`, 120, 60);
+  const page = await rpc("my_page", { p_token: linkToken(body) });
+  if (!page) throw new ApiError("LINK_NOT_FOUND", 404);
+  // deno-lint-ignore no-explicit-any
+  const open = page.pending.some((s: any) => s.status === "pending_payment") ||
+    // deno-lint-ignore no-explicit-any
+    page.customer?.claims.some((c: any) => c.payment_status === "due" && ["booked", "ready"].includes(c.status));
+  return { ...page, payment: open ? await payment.instructions({ status: "pending_payment", total_sen: 0 }) : null };
+}
+
+async function claimInput(body: Body) {
+  const items = cleanItems(body.items);
+  const method = body.method === "delivery" ? "delivery" : "pickup";
+  const address = cleanAddress(body.address);
+  let fee: number | null = 0;
+  if (method === "delivery") {
+    if (!/^[0-9]{5}$/.test(address.postcode)) throw new ApiError("BAD_ADDRESS");
+    fee = await getDeliveryFee(address.postcode, items);
+    if (fee === null) throw new ApiError("NO_DELIVERY");
+  }
+  return { items, method, address, delivery_fee_sen: fee };
+}
+
+async function claimQuote(body: Body, ip: string) {
+  await rateLimit(`quote:${ip}`, 120, 60);
+  return await rpc("my_quote_claim", { p_token: linkToken(body), p: await claimInput(body) });
+}
+
+async function claimBook(body: Body, ip: string) {
+  const token = linkToken(body);
+  await rateLimit(`claim:${ip}`, 30, 3600);
+  const key = String(body.idempotency_key ?? "");
+  if (!/^[A-Za-z0-9-]{16,80}$/.test(key)) throw new ApiError("BAD_IDEMPOTENCY_KEY");
+  const requested_for = String(body.requested_for ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requested_for)) throw new ApiError("BAD_CLAIM_DATE");
+  const claim = await rpc("my_book_claim", {
+    p_token: token, p: { ...(await claimInput(body)), requested_for, idempotency_key: key },
+  });
+  background(dispatch());
+  return { claim };
+}
+
+async function claimCancel(body: Body, ip: string) {
+  await rateLimit(`claim:${ip}`, 30, 3600);
+  const r = await rpc("my_cancel_claim", { p_token: linkToken(body), p_claim: id(body.claim_id) });
+  background(dispatch());
+  return r;
+}
+
+async function typedRef(fn: string, args: Record<string, unknown>, body: Body, ip: string) {
+  await rateLimit(`payment_ref:${ip}`, 20, 3600);
+  const r = await rpc(fn, { p_token: linkToken(body), p_ref: String(body.ref ?? "").slice(0, 60), ...args });
+  background(dispatch());
+  return r;
+}
+
+async function telegramCode(body: Body, ip: string) {
+  await rateLimit(`telegram:${ip}`, 20, 3600);
+  return await rpc("create_telegram_code", { p_token: linkToken(body) });
+}
+
 // Called by pg_cron. The secret is in Supabase Vault; the database checks it.
 async function job(body: Body, req: Request) {
   const ok = await rpc<boolean>("verify_cron_secret", { p_secret: req.headers.get("x-cron-secret") ?? "" });
   if (!ok) throw new ApiError("NOT_FOUND", 404);
   if (body.job === "dispatch") return await dispatch(50);
   if (body.job === "export") return await exportAll();
+  if (body.job === "telegram_setup") return await setupTelegram();
   throw new ApiError("BAD_REQUEST");
 }
 
@@ -123,6 +239,7 @@ Deno.serve(async (req: Request) => {
     let body: Body;
     try { body = JSON.parse(text); } catch { throw new ApiError("BAD_REQUEST"); }
     if (!body || typeof body !== "object") throw new ApiError("BAD_REQUEST");
+    if (isTelegramCall(req)) return json(await telegramWebhook(req, body));
     const ip = clientIp(req);
 
     switch (body.action) {
@@ -130,6 +247,15 @@ Deno.serve(async (req: Request) => {
       case "create_order": return json(await createOrder(body, ip));
       case "order_status": return json(await orderStatus(body, ip));
       case "payment_ref": return json(await paymentRef(body, ip));
+      case "subscribe": return json(await subscribe(body, ip));
+      case "waitlist": return json(await waitlist(body, ip));
+      case "my_page": return json(await myPage(body, ip));
+      case "sub_payment_ref": return json(await typedRef("submit_subscription_ref", { p_sub: id(body.sub_id) }, body, ip));
+      case "claim_quote": return json(await claimQuote(body, ip));
+      case "claim_book": return json(await claimBook(body, ip));
+      case "claim_cancel": return json(await claimCancel(body, ip));
+      case "claim_payment_ref": return json(await typedRef("my_claim_ref", { p_claim: id(body.claim_id) }, body, ip));
+      case "telegram_code": return json(await telegramCode(body, ip));
       case "job": return json(await job(body, req));
       default: throw new ApiError("BAD_REQUEST");
     }

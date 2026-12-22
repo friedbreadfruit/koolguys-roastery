@@ -93,6 +93,76 @@ export const order = {
   saveLink: 'Keep this page. It is your private link to this order.',
 };
 
+// ---------------------------------------------------------------- bean subscription
+
+const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+export const bagsText = (n: number) => plural(n, 'bag');
+
+export const subscribe = {
+  title: 'Bean subscription',
+  intro: 'Pay once. Take your 200g bags when you want them, all at once or in parts.',
+  loading: 'Loading...',
+  loadError: 'We cannot load the plans now. Reload the page.',
+  closed: 'The bean subscription is not open yet. Come back soon.',
+  shopCard: 'Drink coffee every week? Save with a bean subscription.',
+  shopCardLink: 'See the plans',
+  chooseTerm: '1. Choose a term',
+  choosePlan: '2. Choose a plan',
+  term: (m: number, extra: number) => plural(m, 'month') + (extra > 0 ? ` (extra ${extra}% off)` : ''),
+  plan: (name: string, bags: number, months: number) => `${name} – ${bagsText(bags)}${months > 1 ? ' each month' : ''}`,
+  perBag: 'Price per bag', bags: 'Bags in total', full: 'Normal price', saving: 'You save', total: 'You pay once',
+  howTitle: 'How it works',
+  how: (days: number, months: number, lead: number, cap: string) => [
+    months === 1
+      ? `Your bags are valid for ${days} days from the day we confirm your payment.`
+      : `Each month you get a new set of bags. A new month starts every ${days} days. The bags of each month are valid for ${days} days.`,
+    'Bags that you do not claim in that time expire. We do not refund them and they do not move to the next month.',
+    `Pick up at our roastery for free, or book a delivery for a fee. Book at least ${lead} hours before.`,
+    `Coffees up to ${cap} are included. For a dearer coffee you pay only the difference.`,
+    'There is no automatic payment. You decide if you want to renew.',
+  ],
+  detailsTitle: '3. Your details',
+  emailHint: 'We send your private link here. Check that it is correct.',
+  acceptExpiry: (days: number) => `I understand that unclaimed bags expire ${days} days after each month starts and are not refunded.`,
+  consent: 'I agree that Kool Guys Coffee Roastery uses my details for this subscription, as written in the',
+  termsNote: 'The subscription rules are in the',
+  submit: 'Continue to payment', submitting: 'Sending...',
+  fullTitle: 'All places are taken',
+  fullText: 'We keep the number of subscribers small so that every bag is fresh. Leave your details and we will contact you when a place is free.',
+  waitSubmit: 'Join the waitlist', waitDone: 'You are on the waitlist. We will contact you when a place is free.',
+};
+
+export const my = {
+  title: 'My coffee',
+  loading: 'Loading...',
+  notFound: 'There is nothing to show for this link. Check the link, or contact us.',
+  sub: 'Subscription', hello: (name: string) => `Hello ${name}`,
+  waitReview: 'Payment reference received. We are checking it. Your plan starts when we confirm it.',
+  waitPay: 'Waiting for your payment', cancelled: 'This subscription is cancelled.',
+  left: (n: number) => `${bagsText(n)} left`,
+  noneLeft: 'You have no bags left.',
+  grant: (left: number, bags: number) => `${left} of ${bagsText(bags)} left`,
+  month: (n: number, of: number) => `Month ${n} of ${of}`,
+  expires: (date: string, days: number) => `Use by ${date} (${days === 0 ? 'today is the last day' : `${plural(days, 'day')} left`})`,
+  expired: 'Expired', next: (date: string) => `Your next month starts on ${date}.`, ended: 'Ended',
+  qrTitle: 'At the counter', qrText: 'Show this code to our staff.', qrPrivate: 'This page is private. Do not share the link or the code.',
+  bookTitle: 'Book a claim', bookText: 'Choose your coffee and a day. We hold the bags for you.',
+  coffee: 'Coffee', grind: 'Grind', qty: 'Bags', addLine: 'Add another coffee', removeLine: 'Remove',
+  topUp: (rm: string) => ` (+${rm} each)`, soldOut: ' – sold out',
+  noCoffee: 'All coffees are sold out now. Contact us and we will tell you when the next roast is ready.',
+  method: 'How do you want your bags?', date: 'Day', dateHint: (d: string) => `From ${d}, and not after your bags expire.`,
+  bookSubmit: 'Book', booked: (no: string) => `Booking ${no} is saved.`,
+  due: (rm: string) => `To pay: ${rm}`, nothingDue: 'Nothing to pay.',
+  topUpLine: 'Coffee difference', deliveryLine: 'Delivery',
+  historyTitle: 'Bookings and claims', none: 'No claims yet.',
+  claimStatus: { booked: 'Booked', ready: 'Ready for pickup', collected: 'Collected', shipped: 'Shipped', cancelled: 'Cancelled' } as Record<string, string>,
+  cancel: 'Cancel this booking', cancelAsk: 'Cancel this booking? The bags go back to your plan.', cancelDone: 'The booking is cancelled.',
+  payClaim: 'Pay for this booking', payClaimNote: { delivery: 'We ship after we confirm your payment.', pickup: 'You can also pay when you collect.' } as Record<string, string>,
+  claimReview: 'Payment reference received. We are checking it.',
+  tgTitle: 'Reminders', tgOn: 'Telegram reminders are on.', tgButton: 'Get reminders on Telegram', tgHint: 'Telegram opens. Tap Start to finish.',
+  renew: 'Renew', renewText: 'Buy the same plan again, or choose another one.',
+};
+
 export const footer = { contact: 'Contact', pickupPoint: 'Roastery and pickup point' };
 
 export const terms = {
@@ -108,6 +178,21 @@ export const terms = {
     ['Returns and refunds', 'Because coffee is a food product, we do not accept returns of opened bags. If your order arrives damaged or is not what you ordered, contact us within 7 days with a photo. We then replace it or refund it.'],
     ['Contact', `Email ${business.email}.`],
   ] as [string, string][],
+  // Shown on /terms only when the subscription is open (setting subscription_enabled).
+  subscriptionTitle: 'Bean subscription',
+  subscription: [
+    'A plan is paid in full before the first claim. The plan starts on the date that we confirm the payment.',
+    'The bags of each month are valid for 30 days from the start of that month. Bags that are not claimed in 30 days expire. We do not refund or carry over expired bags.',
+    'We send reminders 7 days and 2 days before the expiry. It is the customer\'s responsibility to claim in time, also if a reminder does not arrive.',
+    'The customer can take all bags at payment, or book claims. A booking must be made at least 24 hours before pickup or dispatch, so that we can roast or pack the coffee.',
+    `Pickup at ${business.address} is free. Delivery has a fee for each claim, by postcode zone, shown before the customer confirms.`,
+    'A coffee priced above the plan price is available if the customer pays the difference at the claim.',
+    'If a coffee is sold out, we supply a coffee of equal or higher value.',
+    'A plan is personal. It cannot be transferred or exchanged for cash.',
+    // Clause 9: the partners must confirm this rule before the subscription opens.
+    '[TO CONFIRM] For a 3-month plan, a cancellation refunds only the months not yet started, at the 1-month plan price minus what was used.',
+    'We can stop new sign-ups when we reach our limit.',
+  ],
   draftNote: 'Draft in plain language. To be checked by a lawyer before launch.',
 };
 
@@ -116,8 +201,8 @@ export const privacy = {
   updated: 'Last updated: 18 December 2026',
   sections: [
     ['Who we are', `${business.legal}, trading as ${business.name}. This notice is given under the Personal Data Protection Act 2010 (PDPA) of Malaysia.`],
-    ['What we collect', 'Your name, phone number, email address, delivery address, the items you order and your payment reference.'],
-    ['Why we collect it', 'To process and deliver your order, to confirm your payment, to tell you about your order, and to keep the records that the law requires.'],
+    ['What we collect', 'Your name, phone number, email address, delivery address, the items you order and your payment reference. If you turn on Telegram reminders: your Telegram chat ID.'],
+    ['Why we collect it', 'To process and deliver your order, to confirm your payment, to tell you about your order or subscription, and to keep the records that the law requires.'],
     ['Who receives it', 'Our staff, our courier (name, phone and address, for a delivery), and the service providers that run this website and send our emails. We do not sell your data.'],
     ['How long we keep it', 'As long as we need it for the purposes above and for our legal and tax records.'],
     ['Your choices', `You can ask to see or correct your personal data, or to limit how we use it. Email ${business.email}. If you do not give the data marked as required, we cannot process your order.`],
@@ -131,7 +216,7 @@ export const privacy = {
 export const pos = {
   title: 'Kool Guys POS',
   login: { title: 'Staff login', email: 'Email', password: 'Password', submit: 'Log in', failed: 'Login failed. Check your email and password.', notStaff: 'This account is not a staff account.' },
-  nav: { orders: 'Orders', sale: 'Walk-in sale', stock: 'Stock', settings: 'Settings', logout: 'Log out' },
+  nav: { orders: 'Orders', sale: 'Walk-in sale', stock: 'Stock', claim: 'Claim', bookings: 'Bookings', subscriptions: 'Subscriptions', dashboard: 'Overview', settings: 'Settings', logout: 'Log out' },
   orders: {
     title: 'Orders', refresh: 'Refresh', none: 'No orders.',
     filters: { open: 'Open', pending_payment: 'To pay', paid: 'Paid', ready: 'Ready', completed: 'Completed', cancelled: 'Cancelled', all: 'All' } as Record<string, string>,
@@ -154,7 +239,44 @@ export const pos = {
     adjustTitle: 'Adjust stock', adjustQty: 'Change (+ or -)', adjustReason: 'Reason (required)', adjust: 'Adjust',
     movements: 'Last 100 movements', saved: 'Saved.',
   },
+  claim: {
+    title: 'Claim bags', search: 'Scan the customer QR code, or type a phone number or a name', find: 'Find', scan: 'Scan QR code', stopScan: 'Stop the camera',
+    noCamera: 'The camera does not start. Permit the camera in the browser, or search by phone.', notFound: 'No subscriber found.',
+    left: (n: number) => `${bagsText(n)} left`, lines: 'This claim', empty: 'Tap a coffee to add it.', over: 'More bags than the customer has left.',
+    noStock: 'no stock', topUp: 'Customer pays now', submit: 'Confirm claim', clear: 'Clear',
+    done: (no: string, n: number, left: number) => `Claim ${no} saved: ${bagsText(n)}. ${bagsText(left)} left.`,
+    open: 'Open bookings', newLink: 'New customer link', newLinkAsk: 'Make a new link? The old link and the old QR code stop working.', linkIs: 'New link. Send it to the customer:',
+    revoke: 'Block link', revokeAsk: 'Block the link of this customer? Nobody can open the page until you make a new link.', revoked: 'The link is blocked.',
+  },
+  bookings: {
+    title: 'Bookings', refresh: 'Refresh', none: 'No open bookings.', show: { open: 'Open', closed: 'Last 50 closed' } as Record<string, string>,
+    ready: 'Ready', collect: 'Collected', ship: 'Shipped', cancel: 'Cancel', confirmPay: 'Mark paid', tracking: 'Tracking number (leave empty if none):',
+    cancelReason: 'Reason for the cancel (the customer sees it):', due: (rm: string) => `To pay: ${rm}`, paid: (rm: string) => `Paid: ${rm}`,
+    askPaid: (no: string, rm: string, ref: string) => `Did you see ${rm} in the bank for ${no}?\nReference: ${ref || '(none)'}`,
+    counter: (rm: string) => `The customer must pay ${rm} now. Type c for cash or d for DuitNow:`, late: 'late',
+  },
+  subscriptions: {
+    title: 'Subscriptions', refresh: 'Refresh', none: 'No subscriptions.',
+    filters: { pending_payment: 'To pay', active: 'Active', ended: 'Ended', cancelled: 'Cancelled' } as Record<string, string>,
+    markPaid: 'Mark paid', cancel: 'Cancel', open: 'Open customer', cancelReason: 'Reason for the cancel (the customer sees it):',
+    cancelActive: 'This plan is active and paid. A cancel removes all bags that are left and stops the next months. You must make a refund by hand. Continue?',
+    confirmPaid: (no: string, rm: string, ref: string) => `Did you see ${rm} in the bank for ${no}?\nReference: ${ref || '(none)'}\n\nThe plan starts now.`,
+    otherEmail: (e: string) => `Check first: this phone number already belongs to a customer with another email (${e}). If you confirm, the person with the new email can open that customer's page.`,
+    sellTitle: 'Sell a plan at the counter', sell: 'Paid – start the plan', plan: 'Plan', payment: 'Payment',
+    consent: 'The customer read the Privacy Notice and agrees.', accept: 'The customer understands that unclaimed bags expire and are not refunded.',
+    sold: (no: string, rm: string) => `Plan ${no} is active. Total ${rm}.`, noPrice: 'You cannot sell plans yet: Bad Habit has no price. Set it in Settings.',
+    linkIs: 'Private link of the customer. Send it to the customer now:', waitTitle: 'Waitlist', waitNone: 'The waitlist is empty.', contacted: 'Contacted', closed: 'Remove',
+  },
+  dashboard: {
+    title: 'Subscription overview', subscribers: 'Active subscribers', toConfirm: 'Plans that wait for payment', unclaimed: 'Bags we owe now (not claimed)', booked: 'Bags booked, not handed over',
+    future: 'Bags we owe in later months', stock: 'Bags on the shelf that fit the plan',
+    short: 'Warning: the shelf has fewer bags than you owe now. Roast before the bags expire.',
+    expiring: 'Bags that expire in 7 days', expiringNone: 'No bags expire in the next 7 days.', whatsapp: 'Send WhatsApp',
+    message: (name: string, n: number, date: string) => `Hello ${name}, this is Kool Guys Coffee Roastery. You have ${bagsText(n)} left in your bean subscription. ${n === 1 ? 'It expires' : 'They expire'} on ${date}. Do you want to pick up, or shall we deliver?`,
+    roast: 'Bags for booked claims, by day', roastNone: 'No booked claims.', day: 'Day', coffee: 'Coffee', bags: 'Bags', customer: 'Customer', left: 'Days left',
+  },
   settings: {
+    plansTitle: 'Subscription plans', plansHint: 'A change applies to new plans only. The price of one bag = the price of Bad Habit.', planBags: 'Bags each month', planDiscount: 'Discount %', planActive: 'On sale',
     title: 'Settings (owner only)', ownerOnly: 'Only the owner can open this page.',
     productsTitle: 'Products and prices', priceHint: 'Price in RM. Empty = "Coming soon" (cannot be ordered).',
     active: 'On the website', save: 'Save', saved: 'Saved.',

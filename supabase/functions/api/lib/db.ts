@@ -17,7 +17,7 @@ export async function rpc<T = any>(fn: string, args: Record<string, unknown> = {
   const { data, error } = await db().rpc(fn, args);
   if (error) {
     const m = /KG:([A-Z_]+)/.exec(error.message ?? "");
-    if (m) throw new ApiError(m[1], m[1] === "NOT_FOUND" ? 404 : 400, error.details ?? "");
+    if (m) throw new ApiError(m[1], m[1].endsWith("NOT_FOUND") ? 404 : 400, error.details ?? "");
     console.error("db error", fn, error.message);
     throw new ApiError("SERVER_ERROR", 500);
   }

@@ -1,0 +1,35 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { pos } from '../../content/site';
+---
+<Pos title={pos.bookings.title}>
+  <div class="row" id="filters"></div>
+  <p><button type="button" class="secondary" id="refresh">{pos.bookings.refresh}</button></p>
+  <div id="list"></div>
+</Pos>
+
+<script>
+  import { supabase, el, $, show } from '../../lib/client';
+  import { requireStaff, flash } from '../../lib/pos';
+  import { bookingCard } from '../../lib/bookings';
+  import { pos } from '../../content/site';
+  const t = pos.bookings;
+  let filter = 'open';
+
+  function drawFilters() {
+    show($('#filters'), ...Object.entries(t.show).map(([k, label]) => el('button', { type: 'button', class: k === filter ? '' : 'secondary', 'aria-pressed': String(k === filter), onclick: () => { filter = k; drawFilters(); load(); } }, label)));
+  }
+  async function load() {
+    const q = supabase.from('claims').select('*, customer:customers(name, phone), items:claim_items(*)');
+    const { data, error } = await (filter === 'open'
+      ? q.in('status', ['booked', 'ready']).order('requested_for').order('created_at')
+      : q.in('status', ['collected', 'shipped', 'cancelled']).order('closed_at', { ascending: false }).limit(50));
+    if (error) return flash(error.message, true);
+    show($('#list'), ...(data?.length ? data.map((c) => bookingCard(c, load)) : [el('p', {}, t.none)]));
+  }
+  requireStaff().then(() => {
+    drawFilters(); load();
+    $('#refresh').addEventListener('click', load);
+    setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
+  });
+</script>

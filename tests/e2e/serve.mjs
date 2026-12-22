@@ -3,13 +3,15 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const root = path.resolve('dist');
+let root = path.resolve('dist');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.txt': 'text/plain', '.svg': 'image/svg+xml' };
 
-export function serve(port = 4399) {
+export function serve(port = 4399, dir = 'dist') {
+  root = path.resolve(dir);
   const server = createServer(async (req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (/^\/order\/.+/.test(p)) p = '/order/';
+    if (/^\/my\/.+/.test(p)) p = '/my/';
     if (p.endsWith('/')) p += 'index.html';
     try {
       const file = path.join(root, p);

@@ -43,6 +43,18 @@ const codeText: Record<string, string> = {
   EMPTY_CART: 'Add a product first',
   BAD_VALUE: 'The value is not valid',
   UNKNOWN_SKU: 'Unknown product',
+  NOT_ENOUGH_BAGS: 'The customer does not have this many bags left',
+  NOT_IN_PLAN: 'This coffee is not part of the subscription',
+  BAD_PAYMENT_METHOD: 'Choose cash or DuitNow',
+  NOT_PAID: 'The customer did not pay yet. Mark it paid first',
+  SUBSCRIPTION_FULL: 'All subscriber places are taken',
+  SUBSCRIPTION_CLOSED: 'Plans have no price yet',
+  BAD_PLAN: 'Choose a plan',
+  BAD_NAME: 'Enter a name',
+  BAD_PHONE: 'The phone number is not valid',
+  BAD_EMAIL: 'The email is not valid',
+  NO_CONSENT: 'Tick the consent box',
+  NO_EXPIRY_CONSENT: 'Tick the box about the expiry',
 };
 
 export function flash(text: string, bad = false) {

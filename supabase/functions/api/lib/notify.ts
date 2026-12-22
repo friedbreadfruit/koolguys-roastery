@@ -7,12 +7,12 @@
 // message is queued only if the order change is saved. The unique key
 // (event, recipient, channel, ref) makes sure that the same event is never sent twice.
 import { db, rpc } from "./db.ts";
-import { emailFor, telegramFor } from "./content.ts";
+import { customerTelegramFor, emailFor, telegramFor } from "./content.ts";
 import { sendEmail, sendTelegram, sendWhatsapp } from "./adapters.ts";
 
 export type Channel = "email" | "telegram" | "whatsapp";
 
-/** recipient: "order:<order id>" | "shop" | "staff_group". data.ref identifies the occurrence. */
+/** recipient: "order:<id>" | "sub:<id>" | "customer:<id>" | "shop" | "staff_group". data.ref identifies the occurrence. */
 export async function notify(
   recipient: string,
   event: string,
@@ -60,9 +60,10 @@ async function sendOne(n: any, ctx: any): Promise<"sent" | "skipped"> {
   }
   if (n.channel === "telegram") {
     if (!ctx.telegram_enabled) return "skipped";
-    const text = telegramFor(n.event, ctx);
-    if (!text) return "skipped";
-    await sendTelegram(Deno.env.get("TELEGRAM_STAFF_CHAT_ID") ?? "", text);
+    const staff = n.recipient === "staff_group";
+    const text = staff ? telegramFor(n.event, ctx) : customerTelegramFor(n.event, ctx);
+    if (!text || (!staff && !ctx.chat_id)) return "skipped"; // the customer did not turn on Telegram
+    await sendTelegram(staff ? Deno.env.get("TELEGRAM_STAFF_CHAT_ID") ?? "" : String(ctx.chat_id), text);
     return "sent";
   }
   if (n.channel === "whatsapp") {

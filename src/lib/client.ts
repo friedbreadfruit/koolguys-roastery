@@ -28,6 +28,19 @@ export const orderNo = (n: number | string) => 'KG-' + n;
 export const dateTime = (iso: string) =>
   new Intl.DateTimeFormat('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
 
+/** Same rule as the API: 012-345 6789 -> +60123456789. */
+export function normalisePhone(input: string): string | null {
+  let p = input.replace(/[\s\-().+]/g, '');
+  p = p.startsWith('60') ? '+' + p : p.startsWith('0') ? '+6' + p : '';
+  return /^\+60[1-9][0-9]{7,9}$/.test(p) ? p : null;
+}
+export const claimNo = (n: number | string) => 'C-' + n;
+export const subNo = (n: number | string) => 'S-' + n;
+/** For a time (ISO) or a plain date (2027-02-01). */
+export const dayText = (iso: string) =>
+  new Intl.DateTimeFormat('en-MY', { timeZone: 'Asia/Kuala_Lumpur', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+    .format(new Date(iso.length === 10 ? `${iso}T00:00:00+08:00` : iso));
+
 // ---------------------------------------------------------------- cart (browser storage)
 
 export interface CartLine { sku: string; qty: number; grind: string | null }
