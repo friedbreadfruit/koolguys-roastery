@@ -26,6 +26,7 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 .bad { color: #a00000; font-weight: 600; } .good { color: #06601f; font-weight: 600; }
 .muted { color: #555; } .hint { color: #555; font-size: .9rem; margin: .15rem 0 0; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+[hidden] { display: none !important; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; } /* honeypot */
 .qr { max-width: 16rem; width: 100%; height: auto; border: 1px solid #ccc; }
 .tag { display: inline-block; border: 1px solid #111; padding: 0 .4rem; font-size: .85rem; }

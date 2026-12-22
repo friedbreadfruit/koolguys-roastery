@@ -139,7 +139,10 @@ async function subscribe(body: Body, ip: string) {
   await rateLimit(`subscribe:${ip}`, 10, 3600);
   const months = Number(body.months);
   if (!Number.isInteger(months)) throw new ApiError("BAD_PLAN");
-  const r = await rpc("subscribe", { p: { ...person, months, accept_expiry: body.accept_expiry === true } });
+  const link = String(body.link_token ?? "");   // "Renew" on the private page
+  const r = await rpc("subscribe", {
+    p: { ...person, months, accept_expiry: body.accept_expiry === true, link_token: TOKEN.test(link) ? link : null },
+  });
   background(dispatch());
   return r;
 }

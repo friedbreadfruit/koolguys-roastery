@@ -26,9 +26,9 @@ const t = pos.claim;
 
   async function find(text: string) {
     const list: any[] = await call('pos_find_customer', { p_q: text });
-    if (list.length === 1) { show($('#results')); return open(list[0].id); }
+    if (list.length === 1) { show($('#results')); await open(list[0].id); return; }
     show($('#customer'));
-    show($('#results'), ...(list.length ? list.map((c) => el('p', {}, el('button', { type: 'button', class: 'secondary', onclick: () => { show($('#results')); open(c.id); } }, `${c.name} · ${c.phone}`))) : [el('p', {}, t.notFound)]));
+    show($('#results'), ...(list.length ? list.map((c) => el('p', {}, el('button', { type: 'button', class: 'secondary', onclick: () => { show($('#results')); open(c.id).catch(() => {}); } }, `${c.name} · ${c.phone}`))) : [el('p', {}, t.notFound)]));
   }
 
   // ---------------------------------------------------------------- camera
@@ -55,40 +55,55 @@ const t = pos.claim;
   }
 
   // ---------------------------------------------------------------- one customer
-  async function open(id: string) {
+  const giveLink = (token: string) => prompt(t.linkIs, `${location.origin}/my/${token}`);
+  async function open(id: string): Promise<number> {
     const c = await call('pos_customer_view', { p_customer: id });
     let lines: { sku: string; name: string; topUp: number; qty: number; grind: string }[] = [];
     let key = uuid();
+    let paidBy = 'cash';
+    let unsure = false;          // the answer was lost: the same claim must be sent again, without changes
     const list = el('div'), due = el('div');
     const total = () => lines.reduce((n, l) => n + l.qty, 0);
 
     function draw() {
       const owed = lines.reduce((n, l) => n + l.qty * l.topUp, 0);   // display only; the server calculates the real amount
       show(due, owed > 0 && el('fieldset', {}, el('legend', {}, `${t.topUp}: ${rm(owed)}`),
-        el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'pm', value: 'cash', checked: true }), pos.sale.cash),
-        el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'pm', value: 'duitnow' }), pos.sale.duitnow)));
+        el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'pm', value: 'cash', checked: paidBy === 'cash', disabled: unsure, onchange: () => { paidBy = 'cash'; } }), pos.sale.cash),
+        el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'pm', value: 'duitnow', checked: paidBy === 'duitnow', disabled: unsure, onchange: () => { paidBy = 'duitnow'; } }), pos.sale.duitnow)));
       if (!lines.length) return show(list, el('p', { class: 'muted' }, t.empty));
       show(list, el('ul', { class: 'plain' }, ...lines.map((l, i) => el('li', { class: 'card' }, el('strong', {}, l.name),
         el('div', { class: 'row' },
-          el('button', { type: 'button', class: 'secondary', 'aria-label': 'Less', onclick: () => { l.qty--; if (l.qty < 1) lines.splice(i, 1); draw(); } }, '−'),
+          el('button', { type: 'button', class: 'secondary', 'aria-label': 'Less', disabled: unsure, onclick: () => { l.qty--; if (l.qty < 1) lines.splice(i, 1); draw(); } }, '−'),
           el('strong', {}, String(l.qty)),
-          el('button', { type: 'button', class: 'secondary', 'aria-label': 'More', disabled: total() >= c.bags_left, onclick: () => { l.qty++; draw(); } }, '+'),
-          el('select', { 'aria-label': 'Grind', onchange: (e: Event) => { l.grind = (e.target as HTMLSelectElement).value; } }, ...grinds.map((g) => el('option', { value: g, selected: g === l.grind }, g))))))));
+          el('button', { type: 'button', class: 'secondary', 'aria-label': 'More', disabled: unsure || total() >= c.bags_left, onclick: () => { l.qty++; draw(); } }, '+'),
+          el('select', { 'aria-label': 'Grind', disabled: unsure, onchange: (e: Event) => { l.grind = (e.target as HTMLSelectElement).value; } }, ...grinds.map((g) => el('option', { value: g, selected: g === l.grind }, g))))))));
     }
 
     const submit = el('button', { type: 'button', onclick: async () => {
       submit.disabled = true;
+      let r: any;
       try {
-        const n = total();
-        const r = await call('pos_claim_now', { p_customer: id, p: {
+        r = await call('pos_claim_now', { p_customer: id, p: {
           idempotency_key: key,   // a double tap makes one claim
           items: lines.map(({ sku, qty, grind }) => ({ sku, qty, grind })),
-          payment_method: (document.querySelector('input[name=pm]:checked') as HTMLInputElement | null)?.value ?? null,
+          payment_method: paidBy,
         } });
-        await open(id);
-        flash(t.done(claimNo(r.claim_no), n, c.bags_left - n));
-      } catch { submit.disabled = false; key = uuid(); }
+      } catch (e) {
+        const code = /KG:([A-Z_]+)/.exec((e as Error).message)?.[1];
+        if (code === 'KEY_USED') return void open(id).catch(() => {});
+        unsure = !code;                       // no KG code = no answer from the database
+        submit.disabled = false; submit.textContent = unsure ? t.again : t.submit; clear.textContent = unsure ? t.check : t.clear;
+        if (unsure) flash(t.unsure, true);
+        return draw();
+      }
+      const n = r.items.reduce((sum: number, i: any) => sum + i.qty, 0);
+      try { flash(t.done(claimNo(r.claim_no), n, await open(id))); }
+      catch { show($('#customer')); flash(t.savedReload(claimNo(r.claim_no), n)); }
     } }, t.submit);
+    const clear = el('button', { type: 'button', class: 'secondary', onclick: () => {
+      if (unsure) return void open(id).then(() => show($('#flash'))).catch(() => {});
+      lines = []; key = uuid(); paidBy = 'cash'; draw();
+    } }, t.clear);
 
     const grants = c.subscriptions.filter((s: any) => s.status === 'active').flatMap((s: any) => s.grants.filter((g: any) => g.open)
       .map((g: any) => el('li', {}, `${s.plan_name}${s.months > 1 ? `, ${my.month(g.month_no, s.months)}` : ''}: `, el('strong', {}, my.grant(g.left, g.bags)), '. ', my.expires(dayText(g.expires_at), g.days_left))));
@@ -99,20 +114,28 @@ const t = pos.claim;
       el('h2', {}, `${c.name} · ${c.phone}`),
       el('p', {}, el('strong', { id: 'left', style: 'font-size:1.6rem' }, t.left(c.bags_left))),
       el('ul', {}, ...grants),
+      el('p', {}, `${t.emailIs}: ${c.email ?? t.noEmail} `, el('button', { type: 'button', class: 'secondary', onclick: async () => {
+        const email = prompt(t.setEmailAsk, c.email ?? '');
+        if (email === null || email.trim() === (c.email ?? '')) return;
+        try { giveLink((await call('pos_set_customer_email', { p_customer: id, p_email: email })).token); await open(id); } catch { /* call() shows the error */ }
+      } }, t.setEmail)),
+      c.link_blocked && el('p', { class: 'bad' }, t.blocked),
       openClaims.length > 0 && el('section', {}, el('h2', {}, t.open), ...openClaims.map((x: any) => bookingCard({ ...x, customer: c }, () => open(id)))),
       c.bags_left > 0 && el('div', { class: 'split' },
         el('section', {}, el('div', { class: 'tiles' }, ...c.coffees.map((p: any) => el('button', { type: 'button', disabled: p.available < 1, onclick: () => {
+          if (unsure) return flash(t.unsure, true);
           if (total() >= c.bags_left) return flash(t.over, true);
           const found = lines.find((l) => l.sku === p.sku && l.grind === grinds[0]);
           if (found) found.qty++; else lines.push({ sku: p.sku, name: p.name, topUp: p.top_up_sen, qty: 1, grind: grinds[0] });
           draw();
         } }, el('strong', {}, p.name), el('br'), [p.available < 1 && t.noStock, p.top_up_sen > 0 && `+${rm(p.top_up_sen)}`].filter(Boolean).join(' · '))))),
-        el('section', {}, el('h2', {}, t.lines), list, due, el('p', { class: 'row' }, submit, el('button', { type: 'button', class: 'secondary', onclick: () => { lines = []; key = uuid(); draw(); } }, t.clear)))),
+        el('section', {}, el('h2', {}, t.lines), list, due, el('p', { class: 'row' }, submit, clear))),
       past.length > 0 && el('section', {}, el('h2', {}, my.historyTitle), el('ul', {}, ...past.map((x: any) => el('li', {}, `${claimNo(x.claim_no)} · ${dayText(x.requested_for)} · ${my.claimStatus[x.status]} · ${x.items.map((i: any) => `${i.qty} x ${i.name}`).join(', ')}`)))),
       el('p', { class: 'row' },
-        el('button', { type: 'button', class: 'secondary', onclick: async () => { if (confirm(t.newLinkAsk)) { const r = await call('pos_reissue_customer_link', { p_customer: id }); prompt(t.linkIs, `${location.origin}/my/${r.token}`); } } }, t.newLink),
-        el('button', { type: 'button', class: 'secondary', onclick: async () => { if (confirm(t.revokeAsk)) { await call('pos_revoke_customer_link', { p_customer: id }); flash(t.revoked); } } }, t.revoke)));
+        el('button', { type: 'button', class: 'secondary', onclick: async () => { if (!confirm(t.newLinkAsk)) return; try { giveLink((await call('pos_reissue_customer_link', { p_customer: id })).token); await open(id); } catch { /* shown */ } } }, t.newLink),
+        el('button', { type: 'button', class: 'secondary', onclick: async () => { if (!confirm(t.revokeAsk)) return; try { await call('pos_revoke_customer_link', { p_customer: id }); await open(id); flash(t.revoked); } catch { /* shown */ } } }, t.revoke)));
     draw();
+    return c.bags_left as number;
   }
 
   requireStaff().then(async () => {

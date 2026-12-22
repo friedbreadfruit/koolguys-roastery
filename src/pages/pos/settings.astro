@@ -42,12 +42,13 @@ const t = pos.settings;
     show($('#products'), ...(products ?? []).map((p) => {
       const price = el('input', { type: 'number', min: 0, step: '0.01', value: toRm(p.price_sen), 'aria-label': `Price ${p.name}`, style: 'max-width:8rem' });
       const active = el('input', { type: 'checkbox', checked: p.active });
+      const inPlan = el('input', { type: 'checkbox', checked: p.subscribable });
       return el('tr', {}, el('td', {}, el('strong', {}, p.name), el('br'), el('span', { class: 'muted' }, p.sku)),
-        el('td', {}, price), el('td', {}, el('label', { class: 'inline' }, active, t.active)),
+        el('td', {}, price), el('td', {}, el('label', { class: 'inline' }, active, t.active), el('label', { class: 'inline' }, inPlan, t.inPlan)),
         el('td', {}, el('button', { type: 'button', onclick: async () => {
           if (!validMoney(price.value)) return flash('Price is not valid', true);
-          await call('pos_update_product', { p_sku: p.sku, p_patch: { price_sen: toSen(price.value), active: active.checked } });
-          flash(t.saved); load();
+          await call('pos_update_product', { p_sku: p.sku, p_patch: { price_sen: toSen(price.value), active: active.checked, subscribable: inPlan.checked } });
+          flash(t.saved);   // no reload: the other rows can have changes that are not saved
         } }, t.save)));
     }));
 
@@ -59,7 +60,7 @@ const t = pos.settings;
         el('td', {}, el('button', { type: 'button', onclick: async () => {
           if (!validMoney(fee.value) || !validMoney(extra.value) || !/^[1-9][0-9]*$/.test(incl.value.trim())) return flash('Fee is not valid', true);
           await call('pos_set_delivery_fee', { p_zone: z.code, p_fee_sen: toSen(fee.value), p_included_bags: Number(incl.value), p_extra_sen: toSen(extra.value) ?? 0 });
-          flash(t.saved); load();
+          flash(t.saved);   // no reload: the other rows can have changes that are not saved
         } }, t.save)));
     }));
 
@@ -70,7 +71,7 @@ const t = pos.settings;
       return el('tr', {}, el('td', {}, el('strong', {}, p.name)), el('td', {}, bags), el('td', {}, pct), el('td', {}, el('label', { class: 'inline' }, active, t.planActive)),
         el('td', {}, el('button', { type: 'button', onclick: async () => {
           await call('pos_set_plan', { p_code: p.code, p_patch: { bags_per_month: Number(bags.value), discount_pct: Number(pct.value), active: active.checked } });
-          flash(t.saved); load();
+          flash(t.saved);   // no reload: the other rows can have changes that are not saved
         } }, t.save)));
     }));
 
@@ -82,7 +83,7 @@ const t = pos.settings;
           let value: unknown;
           try { value = JSON.parse(input.value); } catch { return flash(`${s.key}: not valid JSON. Put text in "double quotes".`, true); }
           await call('pos_set_setting', { p_key: s.key, p_value: value });
-          flash(t.saved); load();
+          flash(t.saved);   // no reload: the other rows can have changes that are not saved
         } }, t.save)));
     }));
   }

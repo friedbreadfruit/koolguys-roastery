@@ -4,6 +4,7 @@ import { orderNo, rm } from "./http.ts";
 
 export const SHOP = {
   name: "Kool Guys Coffee Roastery",
+  email: "koolguyscoffeeroastery@gmail.com",
   pickup: "No. G-6, Enigma Square, Jalan Puteri 3A/5, Bandar Bukit Mahkota, 43000 Kajang, Selangor",
 };
 
@@ -25,6 +26,7 @@ export const errorText: Record<string, string> = {
   NO_CONSENT: "Tick the consent box to continue.",
   TOO_MANY_OPEN_ORDERS: "You have unpaid orders. Pay or wait for them to expire before you make a new order.",
   BAD_IDEMPOTENCY_KEY: "Reload the page and try again.",
+  KEY_USED: "Your first try was saved. Look at your bookings below before you book again.",
   BAD_PAYMENT_REF: "Enter the payment reference from your banking app (4 to 40 letters and numbers).",
   BAD_STATUS: "This order cannot be changed now.",
   NOT_FOUND: "We cannot find this order.",
@@ -83,7 +85,8 @@ function customerMessage(event: string, ctx: Ctx): { subject: string; body: stri
       return {
         subject: `${bags(p.bags)} left - expires ${when}`,
         body: `You have ${bags(p.bags)} left. ${p.bags === 1 ? "It expires" : "They expire"} ${when}, on ${day(p.expires_on)}. ` +
-          `Unclaimed bags are not refunded and do not carry over.\n\nTake them at our roastery, or book a claim on your page.`,
+          `Unclaimed bags are not refunded and do not carry over.\n\n` +
+          (p.can_book === false ? "It is too late to book online. Take them at our roastery." : "Take them at our roastery, or book a claim on your page."),
       };
     }
     case "grant_added":
@@ -107,12 +110,20 @@ function customerMessage(event: string, ctx: Ctx): { subject: string; body: stri
         subject: `Booking ${claimNo(c.claim_no)} is shipped`,
         body: `We shipped your booking ${claimNo(c.claim_no)}.\n\n${lines}` + (c.tracking_no ? `\n\nTracking number: ${c.tracking_no}` : ""),
       };
-    case "claim_cancelled":
-      return c && {
+    case "claim_cancelled": {
+      if (!c) return null;
+      const expired = p.reason === "plan_expired";
+      const all = (c.items ?? []).reduce((n: number, i: { qty: number }) => n + i.qty, 0);
+      const back = expired ? "" : p.returned === all ? " The bags are back in your plan."
+        : p.returned > 0 ? ` ${bags(p.returned)} of ${all} are back in your plan. The other bags are past their last day.`
+        : " The last day of these bags is over, so they are not back in your plan.";
+      return {
         subject: `Booking ${claimNo(c.claim_no)} is cancelled`,
-        body: `We cancelled your booking ${claimNo(c.claim_no)}. The bags are back in your plan.\nReason: ${p.reason ?? "-"}\n` +
-          `If you paid for this booking, reply with your payment reference.`,
+        body: `We cancelled your booking ${claimNo(c.claim_no)}.${back}\n` +
+          `Reason: ${expired ? "you did not collect the bags before their last day" : p.reason ?? "-"}\n` +
+          `If you paid for this booking, contact us at ${SHOP.email} with your payment reference.`,
       };
+    }
     default:
       return null;
   }
@@ -142,13 +153,15 @@ function subscriptionEmail(event: string, ctx: Ctx): { subject: string; text: st
         subject: `Your bean subscription ${no} has started`,
         text: `Hello ${s.contact_name},\n\nWe confirmed your payment. Your plan has started.\n${plan}\n\n` +
           `The bags of each month are valid for ${s.validity_days} days. Unclaimed bags expire, with no refund and no carry-over.\n\n` +
-          `Your private page shows your bags, the expiry date and a QR code for our counter. Do not share this link:\n${link}` + footer,
+          (link
+            ? `Your private page shows your bags, the expiry date and a QR code for our counter. Do not share this link:\n${link}`
+            : `Your private link is not in this email, because we must first check that it goes to the correct person. Ask us for it: ${SHOP.email}, or at our counter.`) + footer,
       };
     case "sub_cancelled":
       return {
         subject: `Bean subscription ${no} is cancelled`,
         text: `Hello ${s.contact_name},\n\nYour bean subscription ${no} is cancelled` +
-          (ctx.payload?.reason === "unpaid_timeout" ? " because we did not receive a payment in time." : ".") +
+          (ctx.payload?.reason === "unpaid_timeout" ? " because we did not receive a payment in time." : `.\nReason: ${ctx.payload?.reason ?? "-"}`) +
           `\nIf you paid, reply to this email with your payment reference.` + footer,
       };
     case "new_subscription": // to the shop mailbox
@@ -244,6 +257,8 @@ export function telegramFor(event: string, ctx: Ctx): string | null {
       return `Claim ${claimNo(p.claim_no)} booked for ${day(p.date)} (${p.method}).\n${ctx.site_url}/pos/bookings/`;
     case "claim_cancelled":
       return `Claim ${claimNo(p.claim_no)} is cancelled by the customer.\n${ctx.site_url}/pos/bookings/`;
+    case "claim_paid_expired":
+      return `Claim ${claimNo(p.claim_no)} was not collected before the last day and is cancelled. The customer already paid ${rm(p.due_sen)}. Decide about this money.\n${ctx.site_url}/pos/bookings/`;
     case "claim_ref_submitted":
       return `Payment reference submitted for claim ${claimNo(p.claim_no)}. Check the bank and confirm.\n${ctx.site_url}/pos/bookings/`;
     case "low_stock":
@@ -255,7 +270,8 @@ export function telegramFor(event: string, ctx: Ctx): string | null {
         `Waiting for payment: ${p.waiting_payment}\n` +
         `Payment to confirm: ${p.to_confirm}\n` +
         `To prepare: ${p.to_prepare} | Ready: ${p.ready}\n` +
-        (p.subs_to_confirm || p.claims_today ? `Subscriptions to confirm: ${p.subs_to_confirm} | Claims due today: ${p.claims_today}\n` : "") +
+        (p.subs_waiting || p.subs_to_confirm || p.claims_today
+          ? `Subscriptions waiting for payment: ${p.subs_waiting} | to confirm: ${p.subs_to_confirm} | Claims due today: ${p.claims_today}\n` : "") +
         `Low stock: ${low || "none"}\n${pos}`;
     }
     default:

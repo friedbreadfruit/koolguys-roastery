@@ -69,7 +69,7 @@ import { cart } from '../content/site';
 </Base>
 
 <script>
-  import { supabase, api, getCart, setCart, el, $, show, rm, uuid, ApiFail } from '../lib/client';
+  import { supabase, api, getCart, setCart, el, $, show, rm, uuid, ApiFail, orderNo } from '../lib/client';
   import { cart as t, shop } from '../content/site';
 
   const form = $<HTMLFormElement>('#checkout');
@@ -161,6 +161,7 @@ import { cart } from '../content/site';
       });
       sessionStorage.removeItem('kg_order_key');
       setCart([]);
+      if (!r.token) { alert(t.already(orderNo(r.order_no))); location.href = '/'; return; }
       location.href = `/order/${r.token}`;
     } catch (err) {
       errorBox.textContent = (err as Error).message;

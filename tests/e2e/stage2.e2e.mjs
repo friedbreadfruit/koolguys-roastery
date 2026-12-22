@@ -121,15 +121,46 @@ try {
   await pos.locator('#left', { hasText: '1 bag left' }).waitFor();
   step('counter claim: find by QR text and by phone, 2 bags out, 1 left, stock 10 -> 8');
 
+  // the worst case at the counter: the claim is saved, but the answer is lost, and staff tap again
+  await db(`select _allowance_move(id, 2, 'returned') from allowance_grants limit 1`);   // two more bags for this test
+  await pos.locator('#find button[type=submit]').click(); await pos.locator('#left', { hasText: '3 bags left' }).waitFor();
+  const colombia = pos.locator('.tiles button', { hasText: 'Colombia' });
+  await colombia.click(); await pos.locator('input[name=pm][value=duitnow]').check();
+  await colombia.click();
+  assert.equal(await pos.locator('input[name=pm]:checked').inputValue(), 'duitnow', 'the payment choice stays');
+  const claims = async () => (await db(`select count(*)::int as n from claims`))[0].n;
+  const claimsBefore = await claims();
+  await pos.route('**/rpc/pos_claim_now', async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
+  await pos.getByRole('button', { name: 'Confirm claim' }).click();
+  await pos.getByText('We do not know if the claim was saved').waitFor();
+  assert.equal(await claims(), claimsBefore + 1);
+  assert.equal(await pos.getByRole('button', { name: 'More' }).isDisabled(), true, 'the bags cannot be changed now');
+  await shot(pos, 's2-pos-unsure');
+  await pos.getByRole('button', { name: 'Try again' }).click();
+  await pos.locator('#left', { hasText: '1 bag left' }).waitFor();
+  assert.equal(await claims(), claimsBefore + 1, 'one claim only');
+  assert.deepEqual((await db(`select payment_method, due_sen from claims order by claim_no desc limit 1`))[0], { payment_method: 'duitnow', due_sen: 1000 });
+  // the claim is saved and only the reload of the page fails
+  await db(`select _allowance_move(id, 1, 'returned') from allowance_grants limit 1`);
+  await pos.locator('#find button[type=submit]').click(); await pos.locator('#left', { hasText: '2 bags left' }).waitFor();
+  await bad.click();
+  await pos.route('**/rpc/pos_customer_view', (r) => r.abort(), { times: 1 });
+  await pos.getByRole('button', { name: 'Confirm claim' }).click();
+  await pos.getByText('The page did not reload').waitFor();
+  assert.equal(await pos.getByRole('button', { name: 'Confirm claim' }).count(), 0);
+  assert.equal(await claims(), claimsBefore + 2);
+  await db(`select _stock_move('BH-200', 1, 'release', 'test', null)`);
+  step('counter: a lost answer and a second tap make ONE claim; the DuitNow choice stays');
+
   // booking for pickup, top-up paid at the counter
   await me.reload(); await me.locator('#sku0').selectOption('COL-PB'); await me.fill('#date', first);
-  await me.getByRole('button', { name: 'Book', exact: true }).click(); await me.getByText('Booking C-503 is saved.').waitFor();
+  await me.getByRole('button', { name: 'Book', exact: true }).click(); await me.getByText('Booking C-505 is saved.').waitFor();
   await pos.goto(`${BASE}/pos/bookings/`);
   await pos.getByRole('button', { name: 'Ready' }).click();
   await pos.locator('.tag', { hasText: 'Ready for pickup' }).waitFor();
   answers = ['c'];
   await pos.getByRole('button', { name: 'Collected' }).click(); await pos.getByText('No open bookings.').waitFor();
-  assert.deepEqual((await db(`select status, payment_status, payment_method, due_sen from claims where claim_no = 503`))[0], { status: 'collected', payment_status: 'paid', payment_method: 'cash', due_sen: 500 });
+  assert.deepEqual((await db(`select status, payment_status, payment_method, due_sen from claims where claim_no = 505`))[0], { status: 'collected', payment_status: 'paid', payment_method: 'cash', due_sen: 500 });
   step('pickup booking: Ready, then Collected with RM5 cash');
 
   // sale at the counter, then claim all
@@ -160,7 +191,35 @@ try {
   await me.getByRole('button', { name: 'Renew' }).click(); await me.waitForURL(/subscribe\/\?plan=REGULAR&months=3/);
   await me.locator('#sum', { hasText: 'RM740.88' }).waitFor();
   assert.equal(await me.inputValue('#phone'), '+60123456789');
-  step('renew fills in the plan and the details');
+  await me.check('#consent'); await me.check('#accept'); await me.click('#submit');
+  await me.waitForURL(/\/my\/[a-f0-9]{64}$/); await me.getByText('Pay exactly RM740.88').waitFor();
+  await me.goto(fresh); await me.getByText('Pay exactly RM740.88').waitFor();
+  step('renew: the plan and the details are filled in, the new plan is on the same private page');
+
+  // an old screen: the plan is paid on another tablet, then the owner presses Cancel on the old card
+  await pos.goto(`${BASE}/pos/subscriptions/`); const oldCard = pos.locator('.order', { hasText: 'Siti' }); await oldCard.waitFor();
+  assert.equal(await pos.getByText('already belongs to a subscriber').count(), 0, 'a renewal from the private page has no warning');
+  const [{ id: renewed }] = await db(`select id from subscriptions where status = 'pending_payment'`);
+  const [{ user_id: ownerId }] = await db(`select user_id from staff limit 1`);
+  await db(`select set_config('request.jwt.claim.sub', $1, false)`, [ownerId]);
+  await db(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify({ sub: ownerId })]);
+  await db(`select pos_confirm_subscription($1)`, [renewed]);
+  answers = ['no payment'];
+  await oldCard.getByRole('button', { name: 'Cancel' }).click();
+  await pos.getByText('does not permit this').waitFor(); await pos.getByText('No subscriptions.').waitFor();
+  assert.equal((await db(`select status from subscriptions where id = $1`, [renewed]))[0].status, 'active');
+  step('an old screen cannot cancel a plan that is paid now');
+
+  // the last day: no booking is possible any more, the page says so
+  await db(`update subscriptions set status = 'ended' where id = $1`, [renewed]);
+  await db(`update allowance_grants set expires_at = (kl_today() + time '23:59:59') at time zone 'Asia/Kuala_Lumpur' where subscription_id <> $1`, [renewed]);
+  await db(`select _allowance_move(g.id, 1, 'returned') from allowance_grants g join customers c on c.id = g.customer_id where c.name = 'Siti Subscriber' and g.subscription_id <> $1`, [renewed]);
+  await me.goto(fresh); await me.getByText('You cannot book online for').waitFor();
+  assert.equal(await me.getByRole('button', { name: 'Book', exact: true }).count(), 0);
+  await shot(me, 's2-my-late');
+  await db(`update allowance_grants set expires_at = expires_at + interval '30 days' where subscription_id <> $1`, [renewed]);
+  await me.reload(); await me.getByRole('button', { name: 'Book', exact: true }).waitFor();
+  step('last day: the page sends the customer to the counter, not to a form without dates');
 
   // time travel: 24 days later
   await db(`update allowance_grants set granted_at = granted_at - interval '24 days', expires_at = expires_at - interval '24 days'`);
@@ -175,6 +234,7 @@ try {
   await db(`update settings set value = '1' where key = 'max_active_subscribers'`);
   const newbie = await (await browser.newContext()).newPage();
   await newbie.goto(`${BASE}/subscribe/`); await newbie.getByText('All places are taken').waitFor();
+  assert.equal(await newbie.locator('#accept-row').isVisible(), false);
   await newbie.fill('#name', 'Wait W'); await newbie.fill('#phone', '0111 222 3333'); await newbie.fill('#email', 'w@example.com'); await newbie.check('#consent');
   await newbie.getByRole('button', { name: 'Join the waitlist' }).click(); await newbie.getByText('You are on the waitlist').waitFor();
   await pos.goto(`${BASE}/pos/subscriptions/`); await pos.locator('#wait', { hasText: 'Wait W' }).waitFor();

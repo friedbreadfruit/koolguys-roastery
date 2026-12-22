@@ -39,6 +39,8 @@ create table public.subscriptions (
   payment_ref_at    timestamptz,
   status            text not null check (status in ('pending_payment', 'active', 'ended', 'cancelled')),
   idempotency_key   text unique,
+  via_link          boolean not null default false,       -- bought from the customer's own private page
+  link_ok           boolean not null default false,       -- its link may open the customer page (set at the payment)
   accepted_at       timestamptz not null default now(),   -- "I understand that unclaimed bags expire"
   cancel_reason     text,
   staff_id          uuid,
@@ -154,6 +156,10 @@ create table public.telegram_codes (
 );
 create index telegram_codes_customer_idx on public.telegram_codes (customer_id);
 
+alter table public.customers
+  add column subscriber_since timestamptz,   -- first paid plan
+  add column link_blocked_at  timestamptz;   -- "Block link": no link opens the page and no message contains a link
+
 -- A 'subscription' token shows only the payment step until staff confirm the payment.
 -- After that it opens the customer page, the same as a 'customer' token.
 alter table public.access_tokens add column subscription_id uuid references public.subscriptions(id);
@@ -216,14 +222,17 @@ begin
   return v_token;
 end $$;
 
--- The customer of a live link. A 'subscription' link counts only after its payment is confirmed:
--- a stranger who types another person's phone number in the form cannot open that person's page.
+-- The customer of a live link. A 'subscription' link opens the customer page only after the payment,
+-- and only if link_ok is set (see _activate_subscription): a person who types the phone number of
+-- another person in the form must not get the page of that person.
 create function public._customer_by_token(p_token text) returns uuid
 language sql stable security definer set search_path = public as $$
   select t.customer_id
-  from public.access_tokens t left join public.subscriptions s on s.id = t.subscription_id
+  from public.access_tokens t join public.customers c on c.id = t.customer_id
+  left join public.subscriptions s on s.id = t.subscription_id
   where t.token_hash = public._hash_token(coalesce(p_token, '')) and t.revoked_at is null
-    and (t.kind = 'customer' or (t.kind = 'subscription' and s.paid_at is not null))
+    and c.link_blocked_at is null
+    and (t.kind = 'customer' or (t.kind = 'subscription' and s.paid_at is not null and s.link_ok))
 $$;
 
 create function public._require_customer(p_token text) returns uuid
@@ -347,36 +356,65 @@ begin
   return v_sub;
 end $$;
 
--- p: { idempotency_key, plan, months, name, phone(+60), email, consent, accept_expiry }. No price.
+-- p: { idempotency_key, plan, months, name, phone(+60), email, consent, accept_expiry, link_token }. No price.
+-- link_token: the private link of the customer, sent by the "Renew" button.
 create function public.subscribe(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_key  text := nullif(p->>'idempotency_key', '');
   v_sub  public.subscriptions;
   v_cust uuid;
+  v_link boolean;
 begin
   if v_key is null or length(v_key) < 16 then perform public._fail('BAD_IDEMPOTENCY_KEY'); end if;
   if not public._setting_bool('subscription_enabled', false) then perform public._fail('SUBSCRIPTION_CLOSED'); end if;
   -- one queue for all new plans, so that two people cannot take the last place
   perform pg_advisory_xact_lock(hashtextextended('subscribe', 0));
 
-  select * into v_sub from public.subscriptions where idempotency_key = v_key;
-  if not found then
-    if nullif(trim(p->>'email'), '') is null then perform public._fail('BAD_EMAIL'); end if;
-    select id into v_cust from public.customers where phone = p->>'phone';
-    if exists (select 1 from public.subscriptions where customer_id = v_cust and status = 'pending_payment') then
+  select * into v_sub from public.subscriptions where idempotency_key = v_key for update;
+  if found then
+    if p->>'phone' is distinct from (select phone from public.customers where id = v_sub.customer_id) then
+      perform public._fail('BAD_IDEMPOTENCY_KEY');
+    end if;
+    -- a repeat after a lost answer gets a link only while the plan waits for payment:
+    -- an old request must not bring back a link that staff blocked
+    if v_sub.status <> 'pending_payment' then
+      return jsonb_build_object('sub_no', v_sub.sub_no, 'total_sen', v_sub.total_sen, 'token', null);
+    end if;
+    if (v_sub.plan_code = p->>'plan' and v_sub.term_months = (p->>'months')::integer) or v_sub.payment_ref is not null then
+      return jsonb_build_object('sub_no', v_sub.sub_no, 'total_sen', v_sub.total_sen,
+                                'token', public._issue_subscription_token(v_sub.id));
+    end if;
+    -- the customer chose another plan before the second try: the first one is replaced
+    update public.subscriptions set status = 'cancelled', cancelled_at = now(), cancel_reason = 'replaced',
+           idempotency_key = null where id = v_sub.id;
+  end if;
+
+  if nullif(trim(p->>'email'), '') is null then perform public._fail('BAD_EMAIL'); end if;
+  select c.id into v_cust from public.customers c
+  where c.id = public._customer_by_token(p->>'link_token') and c.phone = p->>'phone';
+  v_link := v_cust is not null;
+  -- Without a private link the answer is the same for each phone number,
+  -- so that nobody can find out who is a subscriber.
+  if not public._subscription_has_place(v_cust) then perform public._fail('SUBSCRIPTION_FULL'); end if;
+  if v_link then
+    if exists (select 1 from public.subscriptions where customer_id = v_cust and status = 'pending_payment' and via_link) then
       perform public._fail('TOO_MANY_OPEN_ORDERS');
     end if;
-    if not public._subscription_has_place(v_cust) then perform public._fail('SUBSCRIPTION_FULL'); end if;
-    v_sub := public._new_subscription(p - 'payment_ref', 'web', 'duitnow', null);
-    perform public._enqueue('sub_received', 'sub:' || v_sub.id, 'email', v_sub.id::text);
-    perform public._enqueue('new_subscription', 'shop', 'email', v_sub.id::text);
-    perform public._enqueue('new_subscription', 'staff_group', 'telegram', v_sub.id::text,
-                            jsonb_build_object('sub_no', v_sub.sub_no));
-  else
-    update public.access_tokens set revoked_at = now()
-    where subscription_id = v_sub.id and kind = 'subscription' and revoked_at is null;
+  elsif exists (select 1 from public.subscriptions s join public.customers c on c.id = s.customer_id
+                where c.phone = p->>'phone' and s.status = 'pending_payment' and not s.via_link
+                  and lower(s.contact_email) = lower(trim(p->>'email')))
+     or (select count(*) from public.subscriptions s join public.customers c on c.id = s.customer_id
+         where c.phone = p->>'phone' and s.status = 'pending_payment' and not s.via_link) >= 3 then
+    perform public._fail('TOO_MANY_OPEN_ORDERS');
   end if;
+
+  v_sub := public._new_subscription(p - 'payment_ref', 'web', 'duitnow', null);
+  update public.subscriptions set via_link = v_link where id = v_sub.id;
+  perform public._enqueue('sub_received', 'sub:' || v_sub.id, 'email', v_sub.id::text);
+  perform public._enqueue('new_subscription', 'shop', 'email', v_sub.id::text);
+  perform public._enqueue('new_subscription', 'staff_group', 'telegram', v_sub.id::text,
+                          jsonb_build_object('sub_no', v_sub.sub_no));
   return jsonb_build_object('sub_no', v_sub.sub_no, 'total_sen', v_sub.total_sen,
                             'token', public._issue_subscription_token(v_sub.id));
 end $$;
@@ -401,17 +439,33 @@ begin
   return v_id;
 end $$;
 
-create function public._activate_subscription(p_sub uuid, p_staff uuid) returns void
+-- The bags always go to the customer with this phone number. The contact details and the link of the form
+-- are trusted only if it is the first plan, a counter sale, a renewal from the private page, the same email,
+-- or if staff checked that it is the same person.
+create function public._activate_subscription(p_sub uuid, p_staff uuid, p_same_person boolean) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_sub public.subscriptions;
+declare
+  v_sub   public.subscriptions;
+  v_cust  public.customers;
+  v_first boolean;
+  v_ok    boolean;
 begin
-  update public.subscriptions s set status = 'active', paid_at = now(), starts_at = now(),
+  select * into v_sub from public.subscriptions where id = p_sub;
+  select * into v_cust from public.customers where id = v_sub.customer_id for update;
+  v_first := v_cust.subscriber_since is null;
+  v_ok := v_first or v_sub.via_link or v_sub.channel = 'pos' or p_same_person
+          or coalesce(lower(v_sub.contact_email) = lower(v_cust.email), false);
+  update public.subscriptions s set status = 'active', paid_at = now(), starts_at = now(), link_ok = v_ok,
     ends_at = (public._kl_date(now()) + s.term_months * s.validity_days + time '23:59:59') at time zone 'Asia/Kuala_Lumpur'
   where s.id = p_sub returning * into v_sub;
   perform public._add_grant(v_sub, 1, p_staff);
-  -- the person who paid gives the correct contact details
-  update public.customers set name = v_sub.contact_name, email = coalesce(v_sub.contact_email, email)
-  where id = v_sub.customer_id;
+  if v_ok then
+    -- first plan: an email from an older, unpaid form is not proof of anything, so it is replaced
+    update public.customers set name = v_sub.contact_name,
+      email = case when v_first then v_sub.contact_email else coalesce(v_sub.contact_email, email) end,
+      subscriber_since = coalesce(subscriber_since, now())
+    where id = v_sub.customer_id;
+  end if;
   perform public._enqueue('sub_activated', 'sub:' || p_sub, 'email', p_sub::text);
 end $$;
 
@@ -422,7 +476,7 @@ declare
   v_sub public.subscriptions;
 begin
   select s.* into v_sub from public.subscriptions s where s.id = p_sub and (
-    s.customer_id = public._customer_by_token(p_token)
+    (s.via_link and s.customer_id = public._customer_by_token(p_token))
     or exists (select 1 from public.access_tokens t where t.subscription_id = s.id and t.kind = 'subscription'
                and t.token_hash = public._hash_token(coalesce(p_token, '')) and t.revoked_at is null))
   for update;
@@ -435,7 +489,8 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
-create function public.pos_confirm_subscription(p_sub uuid) returns jsonb
+-- p_same_person: staff checked that the new email belongs to the customer who has this phone number.
+create function public.pos_confirm_subscription(p_sub uuid, p_same_person boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_staff uuid := public._require_staff();
@@ -444,9 +499,9 @@ begin
   select * into v_sub from public.subscriptions where id = p_sub for update;
   if not found then perform public._fail('NOT_FOUND'); end if;
   if v_sub.status <> 'pending_payment' then perform public._fail('BAD_STATUS', v_sub.status); end if;
-  perform public._activate_subscription(p_sub, v_staff);
+  perform public._activate_subscription(p_sub, v_staff, coalesce(p_same_person, false));
   perform public._audit('subscription.confirm_payment', 'subscription', p_sub::text,
-                        jsonb_build_object('payment_ref', v_sub.payment_ref, 'total_sen', v_sub.total_sen));
+                        jsonb_build_object('payment_ref', v_sub.payment_ref, 'total_sen', v_sub.total_sen, 'same_person', p_same_person));
   return jsonb_build_object('ok', true, 'customer_id', v_sub.customer_id);
 end $$;
 
@@ -467,9 +522,16 @@ begin
     select id into v_cust from public.customers where phone = p->>'phone';
     if not public._subscription_has_place(v_cust) then perform public._fail('SUBSCRIPTION_FULL'); end if;
     v_sub := public._new_subscription(p, 'pos', p->>'payment_method', v_staff);
-    perform public._activate_subscription(v_sub.id, v_staff);
+    perform public._activate_subscription(v_sub.id, v_staff, true);
+    -- the customer is here: a block ends. The old links stay dead; the new link below works.
+    if (select link_blocked_at is not null from public.customers where id = v_sub.customer_id) then
+      perform public._revoke_customer_links(v_sub.customer_id, false);
+    end if;
     perform public._audit('subscription.sell', 'subscription', v_sub.id::text,
       jsonb_build_object('total_sen', v_sub.total_sen, 'payment_method', v_sub.payment_method));
+  elsif v_sub.plan_code is distinct from p->>'plan' or v_sub.term_months is distinct from (p->>'months')::integer
+     or p->>'phone' is distinct from (select phone from public.customers where id = v_sub.customer_id) then
+    perform public._fail('KEY_USED');     -- the first try was saved; this is a different sale
   end if;
   return jsonb_build_object('sub_no', v_sub.sub_no, 'total_sen', v_sub.total_sen, 'customer_id', v_sub.customer_id,
                             'token', public._issue_customer_token(v_sub.customer_id));
@@ -524,6 +586,14 @@ begin
   select * into v_claim from public.claims where idempotency_key = v_key;
   if found then
     if v_claim.customer_id <> p_customer then perform public._fail('BAD_IDEMPOTENCY_KEY'); end if;
+    -- a repeat must be the same claim. If the bags changed, the caller must first look at what is saved.
+    if (select jsonb_agg(jsonb_build_array(i.sku, i.grind, i.qty) order by i.sku, i.grind) from public.claim_items i where i.claim_id = v_claim.id)
+       is distinct from
+       (select jsonb_agg(jsonb_build_array(i.sku, i.grind, i.qty) order by i.sku, i.grind) from public._price_items(p->'items', false) i)
+       or v_claim.method is distinct from p->>'method'
+       or (not v_now and v_claim.requested_for::text is distinct from p->>'requested_for') then
+      perform public._fail('KEY_USED');
+    end if;
     return v_claim;
   end if;
 
@@ -597,20 +667,34 @@ begin
   return v_claim;
 end $$;
 
--- Gives the bags back to the allowance and to the shelf.
+-- Locks the products of some claims in SKU order. Call it after the customer lock and before any change:
+-- an order, a sale and a claim lock products in the same order, so they cannot block each other forever.
+create function public._lock_claim_products(p_claims uuid[]) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from public.products p
+  where p.sku in (select i.sku from public.claim_items i where i.claim_id = any(p_claims))
+  order by p.sku for update;
+end $$;
+
+-- Gives the bags back to the allowance and to the shelf. The caller holds the customer lock.
+-- The message says how many bags the customer can still use: a grant can be past its last day.
 create function public._cancel_claim(p_claim uuid, p_reason text, p_notify boolean) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  v_claim public.claims;
+  v_claim  public.claims;
+  v_usable integer := 0;
   r record;
 begin
-  perform public._lock_customer((select customer_id from public.claims where id = p_claim));
   select * into v_claim from public.claims where id = p_claim for update;
   if not found then perform public._fail('NOT_FOUND'); end if;
   if v_claim.status not in ('booked', 'ready') then perform public._fail('BAD_STATUS', v_claim.status); end if;
-  for r in select grant_id, sku, -sum(qty)::integer as qty from public.allowance_ledger
-           where claim_id = p_claim group by grant_id, sku having sum(qty) < 0 order by sku loop
+  perform public._lock_claim_products(array[p_claim]);
+  for r in select l.grant_id, l.sku, -sum(l.qty)::integer as qty, g.expires_at > now() as usable
+           from public.allowance_ledger l join public.allowance_grants g on g.id = l.grant_id
+           where l.claim_id = p_claim group by l.grant_id, l.sku, g.expires_at having sum(l.qty) < 0 order by l.sku loop
     perform public._allowance_move(r.grant_id, r.qty, 'returned', r.sku, p_claim, p_reason, auth.uid());
+    if r.usable then v_usable := v_usable + r.qty; end if;
   end loop;
   for r in select sku, sum(qty)::integer as qty from public.claim_items where claim_id = p_claim group by sku order by sku loop
     perform public._stock_move(r.sku, r.qty, 'release', 'claim', p_claim::text, p_reason, auth.uid());
@@ -618,7 +702,7 @@ begin
   update public.claims set status = 'cancelled', closed_at = now(), cancel_reason = p_reason where id = p_claim;
   if p_notify then
     perform public._enqueue('claim_cancelled', 'customer:' || v_claim.customer_id, c, p_claim::text,
-                            jsonb_build_object('reason', p_reason))
+                            jsonb_build_object('reason', p_reason, 'returned', v_usable))
     from unnest(array['email', 'telegram']) c;
   end if;
 end $$;
@@ -654,7 +738,8 @@ language sql stable security definer set search_path = public as $$
     'total_sen', s.total_sen, 'validity_days', s.validity_days, 'contact_name', s.contact_name,
     'payment_ref_submitted', s.payment_ref is not null,
     'pay_by', s.created_at + make_interval(hours => public._setting_int('unpaid_order_release_hours', 24)),
-    'starts_at', s.starts_at, 'ends_at', s.ends_at,
+    'starts_at', s.starts_at, 'ends_at', s.ends_at, 'link_ok', s.link_ok,
+    'cancel_reason', case when s.cancel_reason not in ('unpaid_timeout', 'replaced') then s.cancel_reason end,
     'next_grant_on', case when s.status = 'active' and g.n < s.term_months
                      then public._kl_date(s.starts_at) + g.n * s.validity_days end,
     'grants', coalesce(g.list, '[]'::jsonb))
@@ -704,11 +789,12 @@ begin
     and kind in ('customer', 'subscription');
   if not found then return null; end if;
   return jsonb_build_object(
-    -- before the payment is confirmed: only this one plan. No name, no history.
+    -- the plan of this link, if the link does not open the customer page: no name, no history.
+    -- On the customer page: only the plans that the customer bought from this page.
     'pending', coalesce((select jsonb_agg(public._subscription_json(s.id) - 'contact_name' order by s.created_at desc)
-                         from public.subscriptions s where s.status in ('pending_payment', 'cancelled')
-                         and ((s.id = v_tok.subscription_id)
-                              or (s.customer_id = v_cust and s.status = 'pending_payment'))), '[]'::jsonb),
+                         from public.subscriptions s
+                         where (s.id = v_tok.subscription_id and (v_cust is null or s.status in ('pending_payment', 'cancelled')))
+                            or (s.customer_id = v_cust and s.via_link and s.status = 'pending_payment')), '[]'::jsonb),
     'customer', case when v_cust is not null then public._customer_view(v_cust) end,
     'coffees', case when v_cust is not null then public._plan_coffees() end,
     'config', jsonb_build_object(
@@ -752,7 +838,8 @@ declare
   v_cust  uuid := public._require_customer(p_token);
   v_claim public.claims;
 begin
-  select * into v_claim from public.claims where id = p_claim and customer_id = v_cust;
+  perform public._lock_customer(v_cust);
+  select * into v_claim from public.claims where id = p_claim and customer_id = v_cust for update;
   if not found then perform public._fail('LINK_NOT_FOUND'); end if;
   if v_claim.status <> 'booked' or v_claim.requested_for <= public.kl_today()
      or v_claim.payment_status = 'paid' or v_claim.payment_ref is not null then
@@ -928,13 +1015,29 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
-create function public.pos_cancel_claim(p_claim uuid, p_reason text) returns jsonb
+-- After the last day of a grant its bags cannot go back to the plan. The customer did book in time,
+-- so staff must accept this loss with p_accept_loss, or hand the bags over and not cancel.
+create function public.pos_cancel_claim(p_claim uuid, p_reason text, p_accept_loss boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare v_staff uuid := public._require_staff();
+declare
+  v_staff uuid := public._require_staff();
+  r record;
 begin
   if coalesce(trim(p_reason), '') = '' then perform public._fail('REASON_REQUIRED'); end if;
+  perform public._lock_customer((select customer_id from public.claims where id = p_claim));
+  if not coalesce(p_accept_loss, false) and exists (
+    select 1 from public.claims c join public.allowance_ledger l on l.claim_id = c.id join public.allowance_grants g on g.id = l.grant_id
+    where c.id = p_claim and c.status in ('booked', 'ready') and g.expires_at <= now()) then
+    perform public._fail('GRANT_EXPIRED');
+  end if;
   perform public._cancel_claim(p_claim, trim(p_reason), true);
-  perform public._audit('claim.cancel', 'claim', p_claim::text, jsonb_build_object('reason', p_reason));
+  for r in select distinct g.id from public.allowance_ledger l join public.allowance_grants g on g.id = l.grant_id
+           where l.claim_id = p_claim and g.expires_at <= now() loop
+    if public._grant_balance(r.id) > 0 then
+      perform public._allowance_move(r.id, -public._grant_balance(r.id), 'expired', null, null, trim(p_reason), v_staff);
+    end if;
+  end loop;
+  perform public._audit('claim.cancel', 'claim', p_claim::text, jsonb_build_object('reason', p_reason, 'accept_loss', p_accept_loss));
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -964,22 +1067,29 @@ create function public.pos_customer_view(p_customer uuid) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 begin
   perform public._require_staff();
-  return public._customer_view(p_customer) || jsonb_build_object('id', p_customer, 'coffees', public._plan_coffees());
+  return public._customer_view(p_customer) || jsonb_build_object('id', p_customer, 'coffees', public._plan_coffees(),
+    'link_blocked', (select link_blocked_at is not null from public.customers where id = p_customer),
+    'claims', coalesce((select jsonb_agg(public._claim_json(x.id) || jsonb_build_object('payment_ref', x.payment_ref, 'cancel_reason', x.cancel_reason)
+                                         order by x.created_at desc)
+                        from (select * from public.claims where customer_id = p_customer order by created_at desc limit 50) x), '[]'::jsonb));
 end $$;
 
-create function public._revoke_customer_links(p_customer uuid) returns void
-language sql security definer set search_path = public as $$
+-- Ends every way in: links, the Telegram chat and unused Telegram codes.
+create function public._revoke_customer_links(p_customer uuid, p_block boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.customers set telegram_chat_id = null, link_blocked_at = case when p_block then now() end where id = p_customer;
+  if not found then perform public._fail('NOT_FOUND'); end if;
   update public.access_tokens set revoked_at = now()
-  where customer_id = p_customer and kind in ('customer', 'subscription') and revoked_at is null
-$$;
+  where customer_id = p_customer and kind in ('customer', 'subscription') and revoked_at is null;
+  delete from public.telegram_codes where customer_id = p_customer and used_at is null;
+end $$;
 
 create function public.pos_reissue_customer_link(p_customer uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare v_staff uuid := public._require_staff();
 begin
-  perform 1 from public.customers where id = p_customer;
-  if not found then perform public._fail('NOT_FOUND'); end if;
-  perform public._revoke_customer_links(p_customer);
+  perform public._revoke_customer_links(p_customer, false);
   perform public._audit('customer.reissue_link', 'customer', p_customer::text);
   return jsonb_build_object('token', public._issue_customer_token(p_customer));
 end $$;
@@ -988,14 +1098,28 @@ create function public.pos_revoke_customer_link(p_customer uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare v_staff uuid := public._require_staff();
 begin
-  perform public._revoke_customer_links(p_customer);
+  perform public._revoke_customer_links(p_customer, true);
   perform public._audit('customer.revoke_link', 'customer', p_customer::text);
   return jsonb_build_object('ok', true);
 end $$;
 
+-- A wrong email may already have a link, so the old links end and staff get a new one. Empty = no email.
+create function public.pos_set_customer_email(p_customer uuid, p_email text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_staff uuid := public._require_staff();
+  v_email text := nullif(trim(p_email), '');
+begin
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or length(v_email) > 200 then perform public._fail('BAD_EMAIL'); end if;
+  update public.customers set email = v_email where id = p_customer;
+  perform public._audit('customer.set_email', 'customer', p_customer::text);
+  return public.pos_reissue_customer_link(p_customer);
+end $$;
+
 -- Waiting for payment: any staff. Active plan: owner only. It cancels the open bookings,
 -- removes the bags that are left and stops the next months. A refund is made by hand.
-create function public.pos_cancel_subscription(p_sub uuid, p_reason text) returns jsonb
+-- p_status: the status that staff saw on the screen. If it changed, nothing is cancelled.
+create function public.pos_cancel_subscription(p_sub uuid, p_reason text, p_status text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_staff uuid := public._require_staff();
@@ -1007,8 +1131,13 @@ begin
   if not found then perform public._fail('NOT_FOUND'); end if;
   perform public._lock_customer(v_sub.customer_id);
   select * into v_sub from public.subscriptions where id = p_sub for update;
+  if v_sub.status is distinct from p_status then perform public._fail('BAD_STATUS', v_sub.status); end if;
   if v_sub.status = 'active' then
     perform public._require_owner();
+    perform public._lock_claim_products(array(
+      select c.id from public.claims c join public.allowance_ledger l on l.claim_id = c.id
+      join public.allowance_grants g on g.id = l.grant_id
+      where g.subscription_id = p_sub and c.status in ('booked', 'ready')));
     for r in select distinct c.id from public.claims c join public.allowance_ledger l on l.claim_id = c.id
              join public.allowance_grants g on g.id = l.grant_id
              where g.subscription_id = p_sub and c.status in ('booked', 'ready') loop
@@ -1120,14 +1249,26 @@ declare
   v_expired integer := 0;
   v_ended   integer := 0;
   v_sub     public.subscriptions;
+  v_claim   public.claims;
   v_id      uuid;
   v_n       integer;
   v_bal     integer;
   r record;
   k record;
 begin
+  -- lock all customers, then all products, always in the same order; read the data after the locks
+  for r in select customer_id as id from public.subscriptions where status = 'active'
+           union select g.customer_id from public.allowance_grants g
+                 where g.expires_at < p_now and (g.closed_at is null or public._grant_balance(g.id) > 0)
+           order by 1 loop
+    perform public._lock_customer(r.id);
+  end loop;
+  perform public._lock_claim_products(array(
+    select c.id from public.claims c join public.allowance_ledger l on l.claim_id = c.id
+    join public.allowance_grants g on g.id = l.grant_id
+    where g.expires_at < p_now and c.status in ('booked', 'ready')));
+
   for v_sub in select * from public.subscriptions where status = 'active' order by created_at loop
-    perform public._lock_customer(v_sub.customer_id);
     for v_n in 2 .. v_sub.term_months loop
       exit when public._kl_date(v_sub.starts_at) + (v_n - 1) * v_sub.validity_days > v_today;
       v_id := public._add_grant(v_sub, v_n);
@@ -1143,11 +1284,17 @@ begin
   for r in select g.id, g.customer_id from public.allowance_grants g
            where g.expires_at < p_now and (g.closed_at is null or public._grant_balance(g.id) > 0)
            order by g.expires_at loop
-    perform public._lock_customer(r.customer_id);
     for k in select distinct c.id from public.claims c join public.allowance_ledger l on l.claim_id = c.id
-             where l.grant_id = r.id and c.status in ('booked', 'ready')
-               and (c.method = 'pickup' or (c.payment_status = 'due' and c.payment_ref is null)) loop
-      perform public._cancel_claim(k.id, 'plan_expired', false);
+             where l.grant_id = r.id and c.status in ('booked', 'ready') loop
+      select * into v_claim from public.claims where id = k.id for update;   -- a payment can arrive in this moment
+      continue when v_claim.status not in ('booked', 'ready')
+        or (v_claim.method = 'delivery' and (v_claim.payment_status <> 'due' or v_claim.payment_ref is not null));
+      -- a pickup with a paid top-up: the customer and the staff must know that money was taken
+      perform public._cancel_claim(k.id, 'plan_expired', v_claim.payment_status = 'paid' or v_claim.payment_ref is not null);
+      if v_claim.payment_status = 'paid' or v_claim.payment_ref is not null then
+        perform public._enqueue('claim_paid_expired', 'staff_group', 'telegram', k.id::text,
+                                jsonb_build_object('claim_no', v_claim.claim_no, 'due_sen', v_claim.due_sen));
+      end if;
     end loop;
     v_bal := public._grant_balance(r.id);
     if v_bal > 0 then
@@ -1187,7 +1334,8 @@ begin
     continue when exists (select 1 from public.notifications_log where event = 'grant_reminder'
                           and ref = r.id::text || ':' || v_step);
     perform public._enqueue('grant_reminder', 'customer:' || r.customer_id, c, r.id::text || ':' || v_step,
-      jsonb_build_object('bags', r.bags, 'days_left', r.days_left, 'expires_on', public._kl_date(r.expires_at)))
+      jsonb_build_object('bags', r.bags, 'days_left', r.days_left, 'expires_on', public._kl_date(r.expires_at),
+                         'can_book', public._kl_date(r.expires_at) >= public.claim_first_date(p_now)))
     from unnest(array['email', 'telegram']) c;
     v_count := v_count + 1;
   end loop;
@@ -1228,15 +1376,19 @@ begin
     v_sub := case when n.recipient like 'sub:%' then substr(n.recipient, 5)::uuid else n.ref::uuid end;
     v_out := v_out || jsonb_build_object('subscription', public._subscription_json(v_sub));
     if n.recipient like 'sub:%' then
-      v_out := v_out || jsonb_build_object(
-        'to', (select contact_email from public.subscriptions where id = v_sub),
-        'token', public._issue_subscription_token(v_sub));
+      v_out := v_out || jsonb_build_object('to', (select contact_email from public.subscriptions where id = v_sub));
+      -- a link goes out while the plan waits for payment, or if it may open the customer page
+      if (select s.status = 'pending_payment' or (s.status = 'active' and s.link_ok and c.link_blocked_at is null)
+          from public.subscriptions s join public.customers c on c.id = s.customer_id where s.id = v_sub) then
+        v_out := v_out || jsonb_build_object('token', public._issue_subscription_token(v_sub));
+      end if;
     end if;
   elsif n.recipient like 'customer:%' then
     select * into v_cust from public.customers where id = substr(n.recipient, 10)::uuid;
     v_out := v_out || jsonb_build_object('customer_name', v_cust.name, 'to', v_cust.email, 'chat_id', v_cust.telegram_chat_id,
       'claim', case when n.event like 'claim\_%' then public._claim_json(n.ref::uuid) end);
-    if (n.channel = 'email' and v_cust.email is not null) or (n.channel = 'telegram' and v_cust.telegram_chat_id is not null) then
+    -- a blocked link stays blocked: the message goes out without a link
+    if v_cust.link_blocked_at is null and ((n.channel = 'email' and v_cust.email is not null) or (n.channel = 'telegram' and v_cust.telegram_chat_id is not null)) then
       v_out := v_out || jsonb_build_object('token', public._issue_customer_token(v_cust.id));
     end if;
   end if;
@@ -1259,7 +1411,8 @@ begin
       'to_confirm', (select count(*) from public.orders where status = 'pending_payment' and payment_ref is not null),
       'to_prepare', (select count(*) from public.orders where status = 'paid'),
       'ready', (select count(*) from public.orders where status = 'ready'),
-      'subs_to_confirm', (select count(*) from public.subscriptions where status = 'pending_payment'),
+      'subs_waiting', (select count(*) from public.subscriptions where status = 'pending_payment' and payment_ref is null),
+      'subs_to_confirm', (select count(*) from public.subscriptions where status = 'pending_payment' and payment_ref is not null),
       'claims_today', (select count(*) from public.claims where status in ('booked', 'ready') and requested_for <= public.kl_today()),
       'low_stock', coalesce((select jsonb_agg(jsonb_build_object('sku', s.sku, 'available', s.available))
                     from (select p.sku, public._stock_available(p.sku) as available

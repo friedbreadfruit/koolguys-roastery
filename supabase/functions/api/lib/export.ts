@@ -1,5 +1,6 @@
 // Daily backup: every table to CSV in Supabase Storage, bucket "backups", 14 days.
 import { db } from "./db.ts";
+import { toCsv } from "./csv.ts";
 
 const TABLES = [
   "products", "roast_batches", "stock_movements", "customers", "orders", "order_items",
@@ -7,21 +8,12 @@ const TABLES = [
   "notifications_log", "audit_log",
   "plans", "subscriptions", "allowance_grants", "allowance_ledger", "claims", "claim_items", "leads",
 ];
+// Pages of 1000 rows need a fixed order. All other tables have "id".
+const KEY: Record<string, string> = {
+  products: "sku", settings: "key", staff: "user_id", plans: "code", delivery_zones: "code",
+};
 const BUCKET = "backups";
 const KEEP_DAYS = 14;
-
-function csvCell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  const s = typeof v === "object" ? JSON.stringify(v) : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-// deno-lint-ignore no-explicit-any
-function toCsv(rows: any[]): string {
-  if (rows.length === 0) return "";
-  const cols = Object.keys(rows[0]);
-  return [cols.join(","), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(","))].join("\n") + "\n";
-}
 
 const klDate = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(d);
 
@@ -32,13 +24,13 @@ export async function exportAll(): Promise<{ date: string; tables: Record<string
     // deno-lint-ignore no-explicit-any
     const rows: any[] = [];
     for (let from = 0;; from += 1000) {
-      const { data, error } = await db().from(t).select("*").range(from, from + 999);
+      const { data, error } = await db().from(t).select("*").order(KEY[t] ?? "id").range(from, from + 999);
       if (error) throw new Error(`export ${t}: ${error.message}`);
       rows.push(...(data ?? []));
       if (!data || data.length < 1000) break;
     }
     const { error } = await db().storage.from(BUCKET)
-      .upload(`${date}/${t}.csv`, new Blob([toCsv(rows)], { type: "text/csv" }), { upsert: true });
+      .upload(`${date}/${t}.csv`, new Blob([toCsv(t, rows)], { type: "text/csv" }), { upsert: true });
     if (error) throw new Error(`upload ${t}: ${error.message}`);
     tables[t] = rows.length;
   }

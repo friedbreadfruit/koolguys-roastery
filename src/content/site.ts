@@ -30,6 +30,7 @@ export const shop = {
 };
 
 export const cart = {
+  already: (no: string) => `We already have your order ${no}. The email from us has your private order link.`,
   title: 'Your cart',
   empty: 'Your cart is empty.',
   backToShop: 'Back to the shop',
@@ -129,6 +130,7 @@ export const subscribe = {
   submit: 'Continue to payment', submitting: 'Sending...',
   fullTitle: 'All places are taken',
   fullText: 'We keep the number of subscribers small so that every bag is fresh. Leave your details and we will contact you when a place is free.',
+  already: (no: string) => `You already have subscription ${no}. The email from us has your private link. If you cannot find it, contact us.`,
   waitSubmit: 'Join the waitlist', waitDone: 'You are on the waitlist. We will contact you when a place is free.',
 };
 
@@ -139,6 +141,7 @@ export const my = {
   sub: 'Subscription', hello: (name: string) => `Hello ${name}`,
   waitReview: 'Payment reference received. We are checking it. Your plan starts when we confirm it.',
   waitPay: 'Waiting for your payment', cancelled: 'This subscription is cancelled.',
+  activeNoLink: 'Your payment is confirmed and your plan is active. For your safety, this link does not show your bags. Ask us for your private link, by email or at our counter.',
   left: (n: number) => `${bagsText(n)} left`,
   noneLeft: 'You have no bags left.',
   grant: (left: number, bags: number) => `${left} of ${bagsText(bags)} left`,
@@ -149,6 +152,7 @@ export const my = {
   bookTitle: 'Book a claim', bookText: 'Choose your coffee and a day. We hold the bags for you.',
   coffee: 'Coffee', grind: 'Grind', qty: 'Bags', addLine: 'Add another coffee', removeLine: 'Remove',
   topUp: (rm: string) => ` (+${rm} each)`, soldOut: ' – sold out',
+  tooLate: (n: number, date: string) => `You cannot book online for ${bagsText(n)}: the last day is ${date}, and a booking needs more time. Take ${n === 1 ? 'it' : 'them'} at our roastery before the end of that day.`,
   noCoffee: 'All coffees are sold out now. Contact us and we will tell you when the next roast is ready.',
   method: 'How do you want your bags?', date: 'Day', dateHint: (d: string) => `From ${d}, and not after your bags expire.`,
   bookSubmit: 'Book', booked: (no: string) => `Booking ${no} is saved.`,
@@ -192,6 +196,8 @@ export const terms = {
     // Clause 9: the partners must confirm this rule before the subscription opens.
     '[TO CONFIRM] For a 3-month plan, a cancellation refunds only the months not yet started, at the 1-month plan price minus what was used.',
     'We can stop new sign-ups when we reach our limit.',
+    // The partners must decide this rule before the subscription opens.
+    '[TO CONFIRM] If a customer paid a coffee difference for a pickup and did not collect the bags before they expired, we refund the difference.',
   ],
   draftNote: 'Draft in plain language. To be checked by a lawyer before launch.',
 };
@@ -245,6 +251,10 @@ export const pos = {
     left: (n: number) => `${bagsText(n)} left`, lines: 'This claim', empty: 'Tap a coffee to add it.', over: 'More bags than the customer has left.',
     noStock: 'no stock', topUp: 'Customer pays now', submit: 'Confirm claim', clear: 'Clear',
     done: (no: string, n: number, left: number) => `Claim ${no} saved: ${bagsText(n)}. ${bagsText(left)} left.`,
+    unsure: 'The connection failed. We do not know if the claim was saved. Press "Try again" (it cannot take the bags two times), or press "Check" to load the customer again.', again: 'Try again', check: 'Check',
+    savedReload: (no: string, n: number) => `Claim ${no} is saved: ${bagsText(n)}. The page did not reload. Search the customer again.`,
+    emailIs: 'Email', noEmail: 'no email (no reminders, no link by email)', setEmail: 'Change email', setEmailAsk: 'New email of the customer (empty = no email). The old links stop working and you get a new link:',
+    blocked: 'The link of this customer is blocked. "New customer link" opens it again.',
     open: 'Open bookings', newLink: 'New customer link', newLinkAsk: 'Make a new link? The old link and the old QR code stop working.', linkIs: 'New link. Send it to the customer:',
     revoke: 'Block link', revokeAsk: 'Block the link of this customer? Nobody can open the page until you make a new link.', revoked: 'The link is blocked.',
   },
@@ -253,7 +263,8 @@ export const pos = {
     ready: 'Ready', collect: 'Collected', ship: 'Shipped', cancel: 'Cancel', confirmPay: 'Mark paid', tracking: 'Tracking number (leave empty if none):',
     cancelReason: 'Reason for the cancel (the customer sees it):', due: (rm: string) => `To pay: ${rm}`, paid: (rm: string) => `Paid: ${rm}`,
     askPaid: (no: string, rm: string, ref: string) => `Did you see ${rm} in the bank for ${no}?\nReference: ${ref || '(none)'}`,
-    counter: (rm: string) => `The customer must pay ${rm} now. Type c for cash or d for DuitNow:`, late: 'late',
+    counter: (rm: string, ref: string) => (ref ? `The customer sent the payment reference ${ref}. If the money is in the bank, press Cancel here and use "Mark paid" first.\n\n` : '') + `The customer must pay ${rm} now. Type c for cash or d for DuitNow:`,
+    loss: 'The last day of these bags is over, but the customer booked in time. If you cancel now, the customer loses the bags. It is better to hand them over or to ship them. Cancel anyway?', late: 'late',
   },
   subscriptions: {
     title: 'Subscriptions', refresh: 'Refresh', none: 'No subscriptions.',
@@ -261,7 +272,8 @@ export const pos = {
     markPaid: 'Mark paid', cancel: 'Cancel', open: 'Open customer', cancelReason: 'Reason for the cancel (the customer sees it):',
     cancelActive: 'This plan is active and paid. A cancel removes all bags that are left and stops the next months. You must make a refund by hand. Continue?',
     confirmPaid: (no: string, rm: string, ref: string) => `Did you see ${rm} in the bank for ${no}?\nReference: ${ref || '(none)'}\n\nThe plan starts now.`,
-    otherEmail: (e: string) => `Check first: this phone number already belongs to a customer with another email (${e}). If you confirm, the person with the new email can open that customer's page.`,
+    otherEmail: (e: string) => `This phone number already belongs to a subscriber with ${e ? `another email (${e})` : 'no email'}. The bags go to that subscriber.`,
+    samePerson: (e: string) => `Is ${e} the same person? Call the phone number to check.\n\nOK = yes: this email gets the private link and the reminders.\nCancel = no, or not sure: the plan starts, but this email cannot open the page of the subscriber.`,
     sellTitle: 'Sell a plan at the counter', sell: 'Paid – start the plan', plan: 'Plan', payment: 'Payment',
     consent: 'The customer read the Privacy Notice and agrees.', accept: 'The customer understands that unclaimed bags expire and are not refunded.',
     sold: (no: string, rm: string) => `Plan ${no} is active. Total ${rm}.`, noPrice: 'You cannot sell plans yet: Bad Habit has no price. Set it in Settings.',
@@ -279,7 +291,7 @@ export const pos = {
     plansTitle: 'Subscription plans', plansHint: 'A change applies to new plans only. The price of one bag = the price of Bad Habit.', planBags: 'Bags each month', planDiscount: 'Discount %', planActive: 'On sale',
     title: 'Settings (owner only)', ownerOnly: 'Only the owner can open this page.',
     productsTitle: 'Products and prices', priceHint: 'Price in RM. Empty = "Coming soon" (cannot be ordered).',
-    active: 'On the website', save: 'Save', saved: 'Saved.',
+    active: 'On the website', inPlan: 'In the subscription', save: 'Save', saved: 'Saved.',
     deliveryTitle: 'Delivery fees', deliveryHint: 'In RM. Empty minimum fee = no delivery to this zone. Extra 0 = no extra. A drip box counts as one bag.',
     feeZone: 'Zone', feeMin: 'Minimum fee', feeIncluded: 'Bags included', feeExtra: 'Extra per bag after that',
     rulesTitle: 'Business rules', rulesHint: 'Values are in JSON form: text in "double quotes", numbers plain, true / false.',

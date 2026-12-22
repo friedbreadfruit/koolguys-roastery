@@ -14,7 +14,7 @@ Stage 1 (shop, stock, POS) and Stage 2 (subscription) are built. The subscriptio
 | Message text | `supabase/functions/api/lib/content.ts` | Emails, Telegram, API error text |
 | Public API | `supabase/functions/api/` (one Edge Function) | Validation, rate limit, then one database function |
 | Database | `supabase/migrations/` | Tables, stock ledger, all money and stock rules |
-| Tests | `tests/` | 58 database tests + 2 browser tests |
+| Tests | `tests/` | 67 database tests (one is a full backup and restore) + 2 browser tests |
 
 Rules built into the database:
 - Each stock change is ONE Postgres function. Stock cannot go below zero. `stock_movements`, `allowance_ledger` and `audit_log` are append-only.
@@ -34,7 +34,7 @@ npm run dev
 npm test                  # needs a local Postgres where your user is a superuser
 ```
 
-Browser test of the subscription. It uses a LOCAL copy (Postgres, PostgREST, Deno) and no live data:
+Browser test of the subscription. It uses a LOCAL copy (Postgres, PostgREST, Deno) and no live data. Run it before each deploy of the function: only this test checks the Telegram webhook secret and the pages.
 
 ```bash
 KG_POSTGREST=/path/to/postgrest KG_DENO=/path/to/deno node tests/e2e/stage2.e2e.mjs
@@ -101,7 +101,7 @@ Customers: the button "Get reminders on Telegram" on the private page opens the 
 
 Before you open it:
 1. Partners decide the Bad Habit price (`/pos` > Settings). The price of a plan = this price x bags x months, minus the discounts.
-2. Partners confirm terms clause 9, marked `[TO CONFIRM]` in `src/content/site.ts`. A lawyer checks the terms.
+2. Partners decide the two terms marked `[TO CONFIRM]`: the refund of a 3-month plan, and a paid coffee difference that is not collected. They are in `src/content/site.ts`. A lawyer checks the terms.
 3. Email works (the customer needs reminders and the private link).
 4. `/pos` > Settings > `subscription_enabled` = `true`. The page `/subscribe`, the card on the shop page and the terms section appear at once.
 
@@ -110,6 +110,8 @@ How it works:
 - Month 1 starts at the payment. The next months start every `validity_days` days. The bags are valid to 23:59 on the last day.
 - A booking takes stock from the same shelf as the shop. If the shelf is empty, subscribers cannot book: watch `/pos` > Overview.
 - At the expiry, an open pickup is cancelled and its bags expire. A delivery that is paid, or that has a payment reference, stays open: we owe it.
+- A plan always goes to the customer with that phone number. If the form had another email than the customer, that person does NOT get the page of the customer, unless staff say it is the same person.
+- After a block, messages still go out, but without a link.
 - A change of a plan or a setting applies to new plans only.
 - "Bags we owe" is money for coffee that you must still supply. Do not spend it as profit.
 
@@ -136,9 +138,10 @@ How it works:
 | Booked claims: ready, collected, shipped | `/pos` > Bookings |
 | Bags that we owe, WhatsApp reminders | `/pos` > Overview |
 | Reissue or block a subscriber link | `/pos` > Claim > customer > New customer link / Block link |
+| Correct the email of a subscriber | `/pos` > Claim > customer > Change email (old links stop) |
 | Plans, discounts | `/pos` > Settings > Subscription plans |
 | DuitNow QR | Replace `public/duitnow-qr.png`, commit, push |
-| New product | SQL: `insert into products (sku, name, type, size_g, price_sen, sort) values (...)` |
+| New product | SQL: `insert into products (sku, name, type, size_g, price_sen, subscribable, sort) values (...)`. `subscribable` = `true`: subscribers can take it. Change it later in Settings > "In the subscription" |
 
 An unpaid web order is cancelled after `unpaid_order_release_hours` and its stock is released. An order with a payment reference is NOT cancelled automatically: staff must confirm or cancel it.
 
@@ -157,10 +160,24 @@ An unpaid web order is cancelled after `unpaid_order_release_hours` and its stoc
 
 ## Restore from the CSV export
 
-1. Supabase > Storage > `backups` > choose a date > download the CSV files.
-2. New project: run the migrations (not the seed).
-3. Table Editor > Import data from CSV, in this order: `products`, `staff` (create the auth users first), `settings`, `delivery_zones`, `delivery_zone_ranges`, `customers`, `orders`, `order_items`, `roast_batches`, `stock_movements`, `plans`, `subscriptions`, `allowance_grants`, `claims`, `claim_items`, `allowance_ledger`, `leads`, `access_tokens`, `audit_log`, `notifications_log`.
-4. `select setval('order_no_seq', (select max(order_no) from orders));` Do the same for `subscription_no_seq` (`sub_no`) and `claim_no_seq` (`claim_no`).
+1. Supabase > Storage > `backups` > choose a date > download all CSV files into one folder.
+2. New project: run the files in `supabase/migrations/` and then `supabase/seed.sql` (see "Set up Supabase"). Do not deploy the function yet.
+3. Make the staff logins with their OLD user IDs (they are in `staff.csv`). For each person:
+
+```bash
+curl -X POST "https://<new-ref>.supabase.co/auth/v1/admin/users" -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY" -H "Content-Type: application/json" -d '{"id":"<user_id from staff.csv>","email":"...","password":"...","email_confirm":true}'
+```
+
+4. Import everything. It works completely or it changes nothing:
+
+```bash
+DATABASE_URL="<connection string from Supabase > Connect>" node scripts/restore.mjs path/to/folder
+```
+
+5. The jobs and all messages are now OFF. Set `api_url` in `/pos` > Settings to the new project, change the address and key in `src/lib/client.ts`, deploy the function, set the secrets. Check one customer page.
+6. Start the jobs: `select cron.alter_job(jobid, active := true) from cron.job where jobname like 'kg-%';`. Then set `notify_email_enabled` and `notify_telegram_enabled` to `true`.
+
+`npm test` makes a backup and restores it into an empty database. Step 3 was not tested on a real Supabase project.
 
 The free plan has no automatic backup. This export is the only one. Download a copy each week.
 

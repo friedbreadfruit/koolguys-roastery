@@ -42,28 +42,31 @@ const t = pos.subscriptions;
 
   function card(s: any) {
     const no = subNo(s.sub_no);
-    const act = async (fn: string, args: Record<string, unknown>) => { try { await call(fn, { p_sub: s.id, ...args }); await load(); } catch { /* call() shows the error */ } };
+    const act = async (fn: string, args: Record<string, unknown>) => { try { await call(fn, { p_sub: s.id, ...args }); await load(); } catch { await load(); /* call() shows the error */ } };
     // A stranger could type another person's phone number. Staff must see this before they confirm.
-    const other = s.status === 'pending_payment' && s.customer.email && s.contact_email && s.customer.email.toLowerCase() !== s.contact_email.toLowerCase();
+    const other = s.status === 'pending_payment' && !s.via_link && s.customer.subscriber_since && (s.customer.email ?? '').toLowerCase() !== (s.contact_email ?? '').toLowerCase();
     return el('article', { class: 'order' },
       el('p', {}, el('strong', {}, no), ` ${st.term(s.term_months, 0)} · ${st.plan(s.plan_name, s.bags_per_month, s.term_months)} · `, el('strong', {}, rm(s.total_sen)), ` (${s.payment_method}) · ${dateTime(s.created_at)}`),
       el('p', {}, `${s.contact_name} · ${s.customer.phone}${s.contact_email ? ` · ${s.contact_email}` : ''}`),
       s.starts_at && el('p', {}, `${dayText(s.starts_at)} – ${dayText(s.ends_at)}`),
       s.status === 'pending_payment' && el('p', {}, `${pos.orders.ref}: `, s.payment_ref ? el('strong', {}, s.payment_ref) : el('span', { class: 'muted' }, pos.orders.noRef)),
-      other && el('p', { class: 'bad' }, t.otherEmail(s.customer.email)),
+      other && el('p', { class: 'bad' }, t.otherEmail(s.customer.email ?? '')),
       s.cancel_reason && el('p', { class: 'muted' }, `Cancel: ${s.cancel_reason}`),
       el('div', { class: 'row' },
-        s.status === 'pending_payment' && el('button', { type: 'button', onclick: () => { if (confirm((other ? t.otherEmail(s.customer.email) + '\n\n' : '') + t.confirmPaid(no, rm(s.total_sen), s.payment_ref ?? ''))) act('pos_confirm_subscription', {}); } }, t.markPaid),
+        s.status === 'pending_payment' && el('button', { type: 'button', onclick: () => {
+          if (!confirm(t.confirmPaid(no, rm(s.total_sen), s.payment_ref ?? ''))) return;
+          act('pos_confirm_subscription', { p_same_person: !!other && confirm(`${t.otherEmail(s.customer.email ?? '')}\n\n${t.samePerson(s.contact_email)}`) });
+        } }, t.markPaid),
         s.status === 'active' && el('a', { href: `/pos/claim/?id=${s.customer_id}` }, t.open),
         (s.status === 'pending_payment' || (s.status === 'active' && owner)) && el('button', { type: 'button', class: 'secondary', onclick: () => {
           if (s.status === 'active' && !confirm(t.cancelActive)) return;
-          const r = prompt(t.cancelReason, ''); if (r) act('pos_cancel_subscription', { p_reason: r });
+          const r = prompt(t.cancelReason, ''); if (r) act('pos_cancel_subscription', { p_reason: r, p_status: s.status });
         } }, t.cancel)));
   }
 
   async function load() {
     const [{ data, error }, { data: wait }] = await Promise.all([
-      supabase.from('subscriptions').select('*, customer:customers(phone, email)').eq('status', filter).order('created_at', { ascending: false }).limit(200),
+      supabase.from('subscriptions').select('*, customer:customers(phone, email, subscriber_since)').eq('status', filter).order('created_at', { ascending: false }).limit(200),
       supabase.from('leads').select('*').eq('type', 'waitlist').in('status', ['new', 'contacted']).order('created_at'),
     ]);
     if (error) return flash(error.message, true);
@@ -95,7 +98,7 @@ const t = pos.subscriptions;
         alert(t.sold(subNo(r.sub_no), rm(r.total_sen)));
         prompt(t.linkIs, `${location.origin}/my/${r.token}`);
         location.href = `/pos/claim/?id=${r.customer_id}`;   // "claim all now" is the next step
-      } catch { /* call() shows the error */ }
+      } catch (x) { if (/KG:KEY_USED/.test((x as Error).message)) { key = uuid(); filter = 'active'; drawFilters(); load(); } }
     });
   });
 </script>

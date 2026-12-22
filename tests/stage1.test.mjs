@@ -226,10 +226,13 @@ test('the same idempotency key makes one order', async () => {
   assert.equal(second.order_id, first.order_id);
   assert.equal(second.duplicate, true);
   assert.equal(await stock(admin, sku), 3, 'reserved one time only');
-  assert.equal(await val(server, `select order_status($1)`, [first.token]), null, 'the first link is replaced');
+  assert.equal((await val(server, `select order_status($1)`, [first.token])).order_no, first.order_no, 'the link in the email still works');
   assert.equal((await val(server, `select order_status($1)`, [second.token])).order_no, first.order_no);
   // another person cannot use the key to get a link to this order
   await fails(place(server, { ...p, phone: newPhone() }), 'KG:BAD_IDEMPOTENCY_KEY');
+  // after the payment an old request gives no new link
+  await staff.query(`select pos_confirm_payment($1)`, [first.order_id]);
+  assert.equal((await place(server, p)).token, null);
 });
 
 test('cancel releases stock; a completed order cannot be cancelled', async () => {

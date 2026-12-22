@@ -43,6 +43,8 @@ const codeText: Record<string, string> = {
   EMPTY_CART: 'Add a product first',
   BAD_VALUE: 'The value is not valid',
   UNKNOWN_SKU: 'Unknown product',
+  KEY_USED: 'The first try was saved, and this one is different. Check the list before you try again',
+  GRANT_EXPIRED: 'The last day of these bags is over',
   NOT_ENOUGH_BAGS: 'The customer does not have this many bags left',
   NOT_IN_PLAN: 'This coffee is not part of the subscription',
   BAD_PAYMENT_METHOD: 'Choose cash or DuitNow',

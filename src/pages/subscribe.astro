@@ -36,7 +36,7 @@ import { subscribe as t, cart } from '../content/site';
 </Base>
 
 <script>
-  import { supabase, api, ApiFail, el, $, show, rm, uuid } from '../lib/client';
+  import { supabase, api, ApiFail, el, $, show, rm, uuid, subNo } from '../lib/client';
   import { subscribe as t } from '../content/site';
 
   const form = $<HTMLFormElement>('#form');
@@ -45,6 +45,7 @@ import { subscribe as t, cart } from '../content/site';
   const q = new URLSearchParams(location.search);
   let cat: any, plan = q.get('plan') ?? '', months = Number(q.get('months')) || 0;
   let full = false;
+  let linkToken: string | null = null;   // "Renew" sends the private link, so that the plan goes to the same page
 
   function draw() {
     const opts: any[] = cat.options;
@@ -86,10 +87,12 @@ import { subscribe as t, cart } from '../content/site';
     try {
       const r = await api(full ? 'waitlist' : 'subscribe', {
         idempotency_key: key, plan, months, name: field('name').value, phone: field('phone').value, email: field('email').value,
-        website: field('website').value, consent: field('consent').checked, accept_expiry: field('accept').checked,
+        website: field('website').value, link_token: linkToken, consent: field('consent').checked, accept_expiry: field('accept').checked,
       });
       sessionStorage.removeItem(store);
       if (full) { form.hidden = true; return show($('#msg'), el('p', { class: 'good' }, t.waitDone)); }
+      if (!r.token) { form.hidden = true; return show($('#msg'), el('p', {}, t.already(subNo(r.sub_no)))); }
+      sessionStorage.removeItem('kg_prefill');
       location.href = `/my/${r.token}`;
     } catch (x) {
       const code = x instanceof ApiFail ? x.code : '';
@@ -109,7 +112,7 @@ import { subscribe as t, cart } from '../content/site';
     draw();
     $('#accept-text').textContent = t.acceptExpiry(cat.validity_days);
     // "Renew" on the private page fills in the details.
-    try { for (const [k, v] of Object.entries(JSON.parse(sessionStorage.getItem('kg_prefill') ?? '{}'))) if (['name', 'phone', 'email'].includes(k) && v) field(k).value = String(v); } catch { /* empty form */ }
+    if (q.has('renew')) try { for (const [k, v] of Object.entries(JSON.parse(sessionStorage.getItem('kg_prefill') ?? '{}'))) if (k === 'link') linkToken = String(v); else if (['name', 'phone', 'email'].includes(k) && v) field(k).value = String(v); } catch { /* empty form */ }
     if (!cat.has_place && !q.has('renew')) setFull();
     form.hidden = false;
   })();

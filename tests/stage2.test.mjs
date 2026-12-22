@@ -162,6 +162,15 @@ test('two tablets at the same time cannot spend the same bags', async () => {
     assert.equal(await left(s.sub), 1);
     assert.equal(await stock(admin, sku), 47);
   }
+  // two different coffees: the stock lock does not help here, only the lock of the customer
+  for (let i = 0; i < 25; i++) {
+    const [a, b] = [await beans(), await beans()];
+    const s = await buy();
+    const r = await Promise.allSettled([claimNow(staff, s.customer, a, 3), claimNow(staff2, s.customer, b, 3)]);
+    assert.equal(r.filter((x) => x.status === 'fulfilled').length, 1);
+    assert.equal(await left(s.sub), 1);
+    assert.equal(await stock(admin, a) + await stock(admin, b), 97);
+  }
 });
 
 test('a claim and a web order at the same time cannot take the same last bag', async () => {
@@ -241,7 +250,12 @@ test('the browser cannot set a price; both checkboxes are required; the same key
   assert.equal(r.total_sen, 25200);
   const again = await subscribe(p);
   assert.equal(again.sub_no, r.sub_no);
-  assert.equal(await page(r.token), null, 'the second answer replaces the first link');
+  assert.equal((await page(r.token)).pending[0].sub_no, r.sub_no, 'the link in the email still works');
+  await fails(subscribe({ ...p, phone: newPhone() }), 'KG:BAD_IDEMPOTENCY_KEY');
+  // another plan before the second try: the first plan is replaced
+  const other = await subscribe({ ...p, plan: 'HEAVY' });
+  assert.equal(other.total_sen, 47600);
+  assert.equal((await page(r.token)).pending[0].status, 'cancelled');
   await fails(subscribe(form({ accept_expiry: false })), 'KG:NO_EXPIRY_CONSENT');
   await fails(subscribe(form({ consent: false })), 'KG:NO_CONSENT');
   await fails(subscribe(form({ plan: 'NOPE' })), 'KG:BAD_PLAN');
@@ -278,8 +292,15 @@ test('the limit of places: refused at the cap, a renewal is still possible, an u
   assert.equal(both.filter((x) => x.status === 'fulfilled').length, 1, 'only one takes the last place');
   assert.match(both.find((x) => x.status === 'rejected').reason.message, /KG:SUBSCRIPTION_FULL/);
   assert.equal((await val(anon, `select subscription_catalog()`)).has_place, false);
-  await subscribe(form({ phone: s.phone }));   // renewal
-  assert.ok(await val(server, `select release_unpaid_subscriptions(now() + interval '25 hours')`) >= 2);
+  // without the private link the answer is the same for each phone number
+  await fails(subscribe(form({ phone: s.phone })), 'KG:SUBSCRIPTION_FULL');
+  await fails(val(staff, `select pos_sell_subscription($1::jsonb)`, [JSON.stringify(form({ payment_method: 'cash' }))]), 'KG:SUBSCRIPTION_FULL');
+  await subscribe(form({ phone: s.phone, link_token: s.token }));   // renewal
+  // a plan with a payment reference is never cancelled by the clock
+  const ref = await admin.query(`update subscriptions set payment_ref = 'MB 4321' where id = (select id from subscriptions where status = 'pending_payment' and via_link limit 1) returning id`);
+  assert.ok(await val(server, `select release_unpaid_subscriptions(now() + interval '25 hours')`) >= 1);
+  assert.equal(await status(ref.rows[0].id), 'pending_payment');
+  await staff.query(`select pos_cancel_subscription($1, 'test', 'pending_payment')`, [ref.rows[0].id]);
   assert.equal((await val(anon, `select subscription_catalog()`)).has_place, true);
   await setting('max_active_subscribers', 1000);
 });
@@ -400,6 +421,7 @@ test('the same claim key makes one claim', async () => {
   const b = await claimNow(staff, s.customer, sku, 2, k);
   assert.equal(a.id, b.id);
   assert.equal(await left(s.sub), 2);
+  await fails(claimNow(staff, s.customer, sku, 1, k), 'KG:KEY_USED');   // other bags with the same key: look first
   const other = await buy();
   await fails(claimNow(staff, other.customer, sku, 2, k), 'KG:BAD_IDEMPOTENCY_KEY');
 });
@@ -429,8 +451,10 @@ test('cancel of an active plan: owner only, stops the next months', async () => 
   const s = await buy({ months: 3 });
   await claimNow(staff, s.customer, sku, 1);
   await book(s.token, sku, 1);
-  await fails(staff.query(`select pos_cancel_subscription($1, 'moved')`, [s.sub]), 'KG:NOT_OWNER');
-  await owner.query(`select pos_cancel_subscription($1, 'moved')`, [s.sub]);
+  await fails(staff.query(`select pos_cancel_subscription($1, 'moved', 'active')`, [s.sub]), 'KG:NOT_OWNER');
+  await fails(owner.query(`select pos_cancel_subscription($1, 'moved', 'pending_payment')`, [s.sub]), 'KG:BAD_STATUS');   // an old screen
+  assert.equal(await status(s.sub), 'active');
+  await owner.query(`select pos_cancel_subscription($1, 'moved', 'active')`, [s.sub]);
   assert.equal(await left(s.sub), 0);
   assert.equal(await stock(admin, sku), 9);
   await age(s.sub, 40); await tick();
@@ -473,6 +497,162 @@ test('messages: context has the correct address and a link that works', async ()
   const b = await ctx('claim_booked', c.id);
   assert.equal(b.claim.claim_no, c.claim_no);
   assert.ok((await page(b.token)).customer);
+});
+
+// ------------------------------------------------------------------ rules from the review of 22 Dec 2026
+
+const sent = async (event, recipient) => (await admin.query(`select channel, ref, payload from notifications_log where event = $1 and recipient = $2 order by channel`, [event, recipient])).rows;
+const context = async (event, recipient, channel = 'email') => val(server, `select notification_context(id) from notifications_log where event = $1 and recipient = $2 and channel = $3 order by id desc limit 1`, [event, recipient, channel]);
+const sell = (over = {}) => val(staff, `select pos_sell_subscription($1::jsonb)`, [JSON.stringify(form({ payment_method: 'cash', ...over }))]);
+
+test('a stranger with the phone number of a subscriber cannot reach the page, also after a payment', async () => {
+  const phone = newPhone();
+  const victim = await sell({ phone, email: '', name: 'Victim' });
+  const bad = await subscribe(form({ phone, email: 'mallory@evil.test', name: 'Mallory' }));
+  const id = await val(admin, `select id from subscriptions where sub_no = $1`, [bad.sub_no]);
+  assert.deepEqual((await page(victim.token)).pending, [], 'the plan of the stranger is not on the page of the victim');
+  await fails(server.query(`select submit_subscription_ref($1, $2, 'MB 1111')`, [victim.token, id]), 'KG:');
+  const renew = await subscribe(form({ phone, email: 'v@example.com', link_token: victim.token }));   // the stranger cannot block a renewal
+  assert.equal((await page(victim.token)).pending[0].sub_no, renew.sub_no);
+  await staff.query(`select pos_confirm_subscription($1)`, [id]);
+  const p = await page(bad.token);
+  assert.equal(p.customer, null);
+  assert.ok(!JSON.stringify(p).includes(phone));
+  assert.deepEqual(await one(admin, `select name, email from customers where id = $1`, [victim.customer_id]), { name: 'Victim', email: null });
+  assert.equal((await context('sub_activated', 'sub:' + id)).token, undefined);
+  assert.equal((await page(victim.token)).customer.bags_left, 8, 'the bags go to the owner of the phone number');
+  // staff checked the person: now the link works
+  const same = await subscribe(form({ phone, email: 'new@example.com' }));
+  await staff.query(`select pos_confirm_subscription(id, true) from subscriptions where sub_no = $1`, [same.sub_no]);
+  assert.equal((await page(same.token)).customer.phone, phone);
+});
+
+test('the first paid plan replaces an email from an unpaid form; staff can correct the email', async () => {
+  const sku = await beans({ stock: 5 });
+  const phone = newPhone();
+  await place(server, orderPayload(sku, 1, { phone, email: 'mallory@evil.test' }));
+  const s = await sell({ phone, email: '' });
+  assert.equal(await val(admin, `select email from customers where id = $1`, [s.customer_id]), null);
+  await fails(staff.query(`select pos_set_customer_email($1, 'nonsense')`, [s.customer_id]), 'KG:BAD_EMAIL');
+  const { token } = await val(staff, `select pos_set_customer_email($1, 'right@example.com')`, [s.customer_id]);
+  assert.equal(await page(s.token), null);
+  assert.equal((await page(token)).customer.email, 'right@example.com');
+  await sell({ phone, email: '' });
+  assert.equal(await val(admin, `select email from customers where id = $1`, [s.customer_id]), 'right@example.com', 'a renewal without an email keeps it');
+});
+
+test('a blocked link stays blocked: no message, no old request and no Telegram code opens the page', async () => {
+  await setting('telegram_bot_username', 'kg_test_bot');
+  const sku = await beans();
+  const p = form();
+  const r = await subscribe(p);
+  const { id, customer_id: cust } = await one(admin, `select id, customer_id from subscriptions where sub_no = $1`, [r.sub_no]);
+  await staff.query(`select pos_confirm_subscription($1)`, [id]);
+  const code = async (t) => new URL((await val(server, `select create_telegram_code($1)`, [t])).url).searchParams.get('start');
+  await val(server, `select telegram_link($1, 666)`, [await code(r.token)]);
+  const unused = await code(r.token);
+  const c = await book(r.token, sku, 1);
+  await staff.query(`select pos_revoke_customer_link($1)`, [cust]);
+  assert.equal(await page(r.token), null);
+  assert.equal((await subscribe(p)).token, null, 'an old request gives no new link');
+  assert.equal(await val(server, `select telegram_link($1, 777)`, [unused]), false);
+  await staff.query(`select pos_claim_ready($1)`, [c.id]);
+  const mail = await context('claim_ready', 'customer:' + cust);
+  assert.equal(mail.to, 'aina@example.com', 'the message still goes out');
+  assert.equal(mail.token, undefined);
+  assert.equal((await context('claim_ready', 'customer:' + cust, 'telegram')).chat_id, null);
+  assert.equal((await context('sub_activated', 'sub:' + id)).token, undefined);
+  const { token } = await val(staff, `select pos_reissue_customer_link($1)`, [cust]);
+  assert.ok((await page(token)).customer);
+  assert.ok((await context('claim_ready', 'customer:' + cust)).token);
+  await setting('telegram_bot_username', '');
+});
+
+test('many cancels, orders and the hourly job at the same time: no deadlock', async () => {
+  const [lo, hi] = (await Promise.all([beans({ stock: 90 }), beans({ stock: 90 })])).sort();
+  const two = [await connectAs('service_role'), await connectAs('service_role')];
+  for (let i = 0; i < 25; i++) {
+    const [a, b] = [await buy(), await buy()];
+    const [ca, cb] = [await book(a.token, lo, 1), await book(b.token, lo, 1)];
+    await Promise.all([two[0].query(`select my_cancel_claim($1, $2)`, [a.token, ca.id]), two[1].query(`select my_cancel_claim($1, $2)`, [b.token, cb.id])]);
+  }
+  for (let i = 0; i < 10; i++) {
+    const [a, b] = [await buy(), await buy()];
+    await book(a.token, hi, 1); await book(b.token, lo, 1);
+    await age(a.sub, 32); await age(b.sub, 31);        // the job closes "hi" first, an order locks "lo" first
+    const order = orderPayload(lo, 1); order.items.push({ ...order.items[0], sku: hi });
+    await Promise.all([two[0].query(`select subscription_tick()`), place(two[1], order)]);
+    assert.deepEqual([await status(a.sub), await status(b.sub)], ['ended', 'ended']);
+  }
+  for (const c of two) await c.end();
+});
+
+test('a payment that arrives during a cancel wins', async () => {
+  const sku = await beans();
+  const s = await buy();
+  const address = { line1: '1 Jalan Test', postcode: '43000' };
+  const c = await book(s.token, sku, 1, { method: 'delivery', address, delivery_fee_sen: 700 });
+  await staff.query('begin');
+  await staff.query(`select pos_claim_confirm_payment($1)`, [c.id]);
+  const cancel = fails(server.query(`select my_cancel_claim($1, $2)`, [s.token, c.id]), 'KG:CLAIM_LOCKED');
+  await new Promise((r) => setTimeout(r, 100));
+  await staff.query('commit');
+  await cancel;
+  assert.equal(await val(admin, `select status from claims where id = $1`, [c.id]), 'booked');
+});
+
+test('at the expiry: a reference protects a delivery; a paid pickup is reported to the staff and the customer', async () => {
+  const sku = await beans({ price: 7500 });
+  const s = await buy();
+  const address = { line1: '1 Jalan Test', postcode: '43000' };
+  const ref = await book(s.token, sku, 1, { method: 'delivery', address, delivery_fee_sen: 700 });
+  await server.query(`select my_claim_ref($1, $2, 'REF 5555')`, [s.token, ref.id]);
+  const pick = await book(s.token, sku, 1);
+  await server.query(`select my_claim_ref($1, $2, 'REF 6666')`, [s.token, pick.id]);
+  await staff.query(`select pos_claim_confirm_payment($1)`, [pick.id]);
+  await age(s.sub, 31); await tick();
+  assert.equal(await val(admin, `select status from claims where id = $1`, [ref.id]), 'booked');
+  assert.equal(await val(admin, `select status from claims where id = $1`, [pick.id]), 'cancelled');
+  assert.deepEqual((await sent('claim_paid_expired', 'staff_group')).filter((x) => x.ref === pick.id).map((x) => x.payload), [{ claim_no: pick.claim_no, due_sen: 500 }]);
+  assert.deepEqual((await sent('claim_cancelled', 'customer:' + s.customer)).map((x) => x.channel), ['email', 'telegram']);
+  // staff cancel the delivery after the last day: only if they accept the loss, and the message is true
+  await fails(staff.query(`select pos_cancel_claim($1, 'broken')`, [ref.id]), 'KG:GRANT_EXPIRED');
+  await staff.query(`select pos_cancel_claim($1, 'broken', true)`, [ref.id]);
+  assert.equal(await left(s.sub), 0);
+  assert.equal((await sent('claim_cancelled', 'customer:' + s.customer)).find((x) => x.ref === ref.id).payload.returned, 0);
+  const n = (await sent('grant_expired', 'customer:' + s.customer)).length;
+  await tick();
+  assert.equal((await sent('grant_expired', 'customer:' + s.customer)).length, n);
+});
+
+test('each event goes to email AND Telegram; /stop turns Telegram off', async () => {
+  const sku = await beans();
+  const s = await buy({ months: 3 });
+  await admin.query(`update customers set telegram_chat_id = '4242' where id = $1`, [s.customer]);
+  const address = { line1: '1 Jalan Test', postcode: '43000' };
+  const a = await book(s.token, sku, 1);
+  await staff.query(`select pos_claim_ready($1)`, [a.id]);
+  const b = await book(s.token, sku, 1, { method: 'delivery', address, delivery_fee_sen: 700 });
+  await staff.query(`select pos_claim_confirm_payment($1)`, [b.id]);
+  await staff.query(`select pos_claim_ship($1, 'TRK')`, [b.id]);
+  await age(s.sub, 23); await server.query(`select send_expiry_reminders()`);
+  await age(s.sub, 8); await tick();
+  for (const e of ['claim_ready', 'claim_shipped', 'grant_reminder', 'grant_added', 'grant_expired']) {
+    assert.deepEqual([...new Set((await sent(e, 'customer:' + s.customer)).map((x) => x.channel))], ['email', 'telegram'], e);
+  }
+  assert.equal(String((await context('claim_ready', 'customer:' + s.customer, 'telegram')).chat_id), '4242');
+  await server.query(`select telegram_unlink(4242)`);
+  assert.equal(await val(admin, `select telegram_chat_id from customers where id = $1`, [s.customer]), null);
+});
+
+test('the owner can put a new coffee in the subscription', async () => {
+  const sku = await newSku(admin, { stock: 5 });
+  const s = await buy();
+  await fails(claimNow(staff, s.customer, sku, 1), 'KG:NOT_IN_PLAN');
+  await owner.query(`select pos_update_product($1, '{"subscribable": true}')`, [sku]);
+  await claimNow(staff, s.customer, sku, 1);
+  await owner.query(`select pos_update_product($1, '{"subscribable": false}')`, [sku]);
+  await fails(claimNow(staff, s.customer, sku, 1), 'KG:NOT_IN_PLAN');
 });
 
 test('access: anon and strangers get nothing, the allowance ledger is append-only', async () => {
