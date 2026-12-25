@@ -175,6 +175,10 @@ function subscriptionEmail(event: string, ctx: Ctx): { subject: string; text: st
 
 /** Emails to the customer and to the shop. Returns null for an unknown event. */
 export function emailFor(event: string, ctx: Ctx): { subject: string; text: string } | null {
+  // Queue it by hand with recipient 'shop' to check the Gmail password. See README.
+  if (event === "email_test") {
+    return { subject: "Test email from your shop system", text: `Email works. The shop can now send order messages.\n\nYou do not need to do anything.\n${ctx.site_url}` };
+  }
   if (ctx.subscription) return subscriptionEmail(event, ctx);
   if (ctx.customer_name) {
     const m = customerMessage(event, ctx);

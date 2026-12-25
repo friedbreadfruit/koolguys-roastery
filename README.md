@@ -83,6 +83,14 @@ Live address: https://koolguys-roastery.ariffhelmy98.workers.dev (free plan).
 1. In the Google account of the shop: turn on 2-Step Verification, then create an App password.
 2. Supabase > Edge Functions > Secrets: `GMAIL_USER` (the Gmail address) and `GMAIL_APP_PASSWORD`.
 3. `/pos` > Settings > `notify_email_enabled` = `true`.
+4. Test: run this in the Supabase SQL editor. The shop mailbox gets one email in about 1 minute. Use a new `ref` for each test.
+
+```sql
+insert into notifications_log (event, recipient, channel, ref) values ('email_test', 'shop', 'email', 'test-2');
+select status, error from notifications_log where event = 'email_test';
+```
+
+If you change the Google password, Google deletes the App password. Create a new one, save it in the secrets and test again.
 
 Gmail limit: about 500 emails a day. To change provider (for example Resend): replace the body of `sendEmail()` in `supabase/functions/api/lib/adapters.ts`. Nothing else changes.
 
