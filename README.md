@@ -129,6 +129,16 @@ How it works:
 2. `/pos` > Settings > `site_url` = `"https://koolguysroastery.my"`. All customer links use this one value.
 3. Email DNS (SPF, DKIM, DMARC) is needed only when you move from Gmail to a provider that sends from the domain. The provider shows the exact records.
 
+## Google Search (later: after the owner approves the site and the domain is connected)
+
+Not done yet. Do it on the final domain, not on the `workers.dev` address.
+
+1. Site: put the product names and prices in the page HTML (now the browser loads them), and add a description, a canonical link, sharing tags and product data to each public page.
+2. Site: add `sitemap.xml` with the public pages only, and its address in `robots.txt`. Private pages (`/pos/`, `/order/`, `/my/`, `/cart/`) stay out of Google.
+3. Google Search Console (free, shop Gmail account): add the domain, put the TXT record in Cloudflare DNS, submit the sitemap.
+4. After 1 to 2 weeks: read the "Pages" report. It shows which pages Google did not index, and why. Correct them.
+5. Google Business Profile for the roastery address in Kajang.
+
 ## Daily work
 
 | Task | Where |
