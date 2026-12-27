@@ -125,8 +125,8 @@ How it works:
 
 ## Connect the domain
 
-1. Cloudflare > the Worker > Domains > Add Domain > `koolguysroastery.my`. The domain must use Cloudflare DNS (move the nameservers to Cloudflare first).
-2. `/pos` > Settings > `site_url` = `"https://koolguysroastery.my"`. All customer links use this one value.
+1. Cloudflare > the Worker > Domains > Add Domain > `koolguysroastery.com.my`. The domain must use Cloudflare DNS (move the nameservers to Cloudflare first).
+2. `/pos` > Settings > `site_url` = `"https://koolguysroastery.com.my"`. All customer links use this one value.
 3. Email DNS (SPF, DKIM, DMARC) is needed only when you move from Gmail to a provider that sends from the domain. The provider shows the exact records.
 
 ## Google Search (later: after the owner approves the site and the domain is connected)
