@@ -13,6 +13,7 @@ const TABLES = [
   'allowance_ledger', 'leads', 'event_packages', 'access_tokens', 'audit_log', 'notifications_log',
 ];
 const SETUP = ['settings', 'plans', 'products', 'delivery_zone_ranges', 'delivery_zones', 'event_packages'];   // rows that the migrations or the seed made
+const OPTIONAL = ['event_packages'];   // not in a backup from before Stage 3: the rows of the migration stay
 const NUMBERS = [['order_no_seq', 'orders', 'order_no'], ['subscription_no_seq', 'subscriptions', 'sub_no'], ['claim_no_seq', 'claims', 'claim_no']];
 
 /** CSV text -> rows of cells. An empty cell is null; "" is an empty text. */
@@ -44,10 +45,12 @@ export async function restore(db, folder, log = console.log) {
     // The jobs must not run on half of the data, and old messages must not go out.
     const cron = (await db.query(`select to_regclass('cron.job') is not null as yes`)).rows[0].yes;
     if (cron) await db.query(`select cron.alter_job(jobid, active := false) from cron.job where jobname like 'kg-%'`);
-    await db.query(`delete from ${SETUP.map((t) => `public.${t}`).join('; delete from ')}`);
+    const skip = OPTIONAL.filter((t) => !existsSync(path.join(folder, `${t}.csv`)));
+    await db.query(`delete from ${SETUP.filter((t) => !skip.includes(t)).map((t) => `public.${t}`).join('; delete from ')}`);
 
     for (const table of TABLES) {
       const file = path.join(folder, `${table}.csv`);
+      if (skip.includes(table)) { log(`${table}: not in this backup, kept as it is`); continue; }
       if (!existsSync(file)) throw new Error(`Missing file: ${file}`);
       const [cols, ...rows] = parseCsv(readFileSync(file, 'utf8'));
       counts[table] = rows.length;

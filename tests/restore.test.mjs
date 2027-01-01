@@ -1,7 +1,7 @@
 // The daily backup is only useful if a restore works: export -> new database -> import -> sell coffee.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -27,6 +27,13 @@ test('a backup can be restored into a new project', async () => {
   const sub = await val(staff, `select pos_sell_subscription($1::jsonb)`, [JSON.stringify({ idempotency_key: randomUUID(), plan: 'REGULAR', months: 3,
     name: 'Aina', phone: '+60123456789', email: '', consent: true, accept_expiry: true, payment_method: 'cash' })]);
   await val(staff, `select pos_claim_now($1, $2::jsonb)`, [sub.customer_id, JSON.stringify({ idempotency_key: randomUUID(), items: [{ sku, qty: 1, grind: 'Filter' }] })]);
+
+  // Stage 3: a lead with notes, a changed package and a new package
+  const leadKey = randomUUID();
+  await val(server, `select submit_lead($1::jsonb)`, [JSON.stringify({ type: 'wholesale', idempotency_key: leadKey, business: 'Restore Cafe', area: 'Kajang', phone: '+60191112222', kg_per_month: '8', consent: true })]);
+  await staff.query(`select pos_update_lead((select id from leads where idempotency_key = $1), 'sampled', 'Sent 2 bags.')`, [leadKey]);
+  await staff.query(`select pos_set_event_package('CUPPING', '{"name": "Coffee tasting"}'::jsonb)`);
+  await staff.query(`select pos_set_event_package('TEAM_DAY', '{"new": true, "name": "Team day", "active": false}'::jsonb)`);
 
   const all = (await admin.query(`select tablename from pg_tables where schemaname = 'public'`)).rows.map((r) => r.tablename);
   assert.deepEqual(all.filter((t) => !TABLES.includes(t)).sort(), ['rate_limits', 'telegram_codes'], 'each table with real data is in the backup');
@@ -56,5 +63,17 @@ test('a backup can be restored into a new project', async () => {
   assert.equal((await place(server, orderPayload(sku, 1))).order_no, order.order_no + 1);
   await val(staff, `select pos_claim_now($1, $2::jsonb)`, [sub.customer_id, JSON.stringify({ idempotency_key: randomUUID(), items: [{ sku, qty: 1, grind: 'Filter' }] })]);
   assert.equal(await stock(admin, sku), 15);
+  assert.deepEqual(Object.values(await one(admin, `select status, notes, payload->>'business' from leads where idempotency_key = $1`, [leadKey])), ['sampled', 'Sent 2 bags.', 'Restore Cafe']);
+  assert.equal(await val(admin, `select count(*)::int from event_packages`), 5);
   for (const c of [admin, server, staff]) await c.end();
+
+  // a backup from before Stage 3 has no event_packages.csv: the restore works, and the 4 packages of the migration stay
+  rmSync(path.join(dir, 'event_packages.csv'));
+  buildDatabase();
+  admin = await connect();
+  await admin.query(`insert into auth.users (id) values ($1)`, [staffId]);
+  await restore(admin, dir, () => {});
+  assert.equal(await val(admin, `select count(*)::int from event_packages where active`), 4);
+  assert.equal(await val(admin, `select count(*)::int from leads`), 1);
+  await admin.end();
 });

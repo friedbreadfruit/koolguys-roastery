@@ -14,7 +14,7 @@ import { posLeads as t } from '../../content/site';
   import { requireStaff, call, flash } from '../../lib/pos';
   import { posLeads as t } from '../../content/site';
 
-  let type = 'all', status = 'open';
+  let type = 'all', status = 'open', shown = 0;
   let staff: { user_id: string; name: string; active: boolean }[] = [];
   const OPEN = ['new', 'contacted', 'sampled'];
 
@@ -40,7 +40,7 @@ import { posLeads as t } from '../../content/site';
       ...staff.filter((s) => s.active || s.user_id === l.owner_staff_id).map((s) => el('option', { value: s.user_id, selected: s.user_id === l.owner_staff_id }, s.name)));
     const notes = el('textarea', { rows: 3, maxLength: 2000, value: l.notes ?? '', 'aria-label': t.notes });
     const digits = String(p.phone ?? '').replace(/\D/g, '');
-    return el('article', { class: 'order' },
+    const art = el('article', { class: 'order' },
       el('p', {}, el('span', { class: 'tag' }, t.typeName[l.type] ?? l.type), ' ', el('strong', {}, who), ` · ${dateTime(l.created_at)} · ${t.source[l.source] ?? l.source}`),
       el('div', { class: 'table-wrap' }, el('table', {}, el('tbody', {}, ...rows))),
       digits && el('p', {}, el('a', { href: `https://wa.me/${digits}?text=${encodeURIComponent(t.waHello(who))}`, target: '_blank', rel: 'noopener' }, t.whatsapp)),
@@ -48,13 +48,25 @@ import { posLeads as t } from '../../content/site';
         el('div', {}, el('label', {}, t.status, st), el('label', {}, t.owner, own)),
         el('div', {}, el('label', {}, t.notes, notes))),
       el('p', {}, el('button', { type: 'button', onclick: async () => {
+        // Only the values that this person changed are sent. A page that was open for a long time
+        // cannot put back an old status or old notes over the work of a colleague.
+        const patch = {
+          p_status: st.value !== l.status ? st.value : null,
+          p_notes: notes.value !== (l.notes ?? '') ? notes.value : null,
+          p_owner: own.value && own.value !== l.owner_staff_id ? own.value : null,
+        };
         try {
-          await call('pos_update_lead', { p_lead: l.id, p_status: st.value, p_notes: notes.value, p_owner: own.value || null });
+          await call('pos_update_lead', { p_lead: l.id, ...patch });
           flash(t.saved);
-          await load();
+          // No reload of the list: the other cards can have text that is not saved.
+          const { data: now } = await supabase.from('leads').select('*').eq('id', l.id).maybeSingle();
+          if (now && matches(now)) art.replaceWith(card(now));
+          else { art.remove(); shown--; $('#count').textContent = t.count(shown); if (!shown) show($('#list'), el('p', {}, t.none)); }
         } catch { /* call() shows the error */ }
       } }, t.save)));
+    return art;
   }
+  const matches = (l: any) => (type === 'all' || l.type === type) && (status === 'all' || (status === 'open' ? OPEN.includes(l.status) : l.status === status));
 
   async function load() {
     let q = supabase.from('leads').select('*').order('created_at', { ascending: false }).limit(300);
@@ -62,7 +74,8 @@ import { posLeads as t } from '../../content/site';
     if (status === 'open') q = q.in('status', OPEN); else if (status !== 'all') q = q.eq('status', status);
     const { data, error } = await q;
     if (error) return flash(error.message, true);
-    $('#count').textContent = t.count(data?.length ?? 0);
+    shown = data?.length ?? 0;
+    $('#count').textContent = t.count(shown);
     show($('#list'), ...(data?.length ? data.map(card) : [el('p', {}, t.none)]));
   }
 

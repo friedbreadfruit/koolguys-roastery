@@ -181,6 +181,7 @@ export const enquiry = {
   doneNoWhatsapp: 'Our team will contact you on your phone number.',
   openWhatsapp: 'Open WhatsApp',
   failWhatsapp: 'You can also send your enquiry directly on WhatsApp:',
+  failGeneric: 'We cannot send your enquiry now. Check your internet connection and try again.',
   loading: 'Loading...',
 };
 

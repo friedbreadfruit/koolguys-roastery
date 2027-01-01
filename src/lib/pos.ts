@@ -42,6 +42,8 @@ const codeText: Record<string, string> = {
   TOO_MANY_BAGS: 'Too many bags in one sale',
   EMPTY_CART: 'Add a product first',
   BAD_VALUE: 'The value is not valid',
+  CODE_EXISTS: 'This code is already in the list. Change that package in its row',
+  NOT_FOUND: 'Not found. Refresh the list',
   UNKNOWN_SKU: 'Unknown product',
   KEY_USED: 'The first try was saved, and this one is different. Check the list before you try again',
   GRANT_EXPIRED: 'The last day of these bags is over',

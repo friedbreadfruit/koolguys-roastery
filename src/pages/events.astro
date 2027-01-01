@@ -36,7 +36,7 @@ import { events as t, enquiry, cart } from '../content/site';
 
 <script>
   import { el, $, show, dayText, normalisePhone } from '../lib/client';
-  import { connect, loadCatalog, waLink } from '../lib/enquiry';
+  import { connect, loadCatalog, waLink, plainNumber } from '../lib/enquiry';
   import { events as t } from '../content/site';
 
   const form = $<HTMLFormElement>('#form');
@@ -56,11 +56,11 @@ import { events as t, enquiry, cart } from '../content/site';
 
     connect({
       type: 'event', form,
-      answers: () => ({ name: v('name'), phone: v('phone'), package: v('package'), event_date: v('date'), venue: v('venue'), guests: v('guests'), message: v('message') }),
+      answers: () => ({ name: v('name'), phone: v('phone'), package: v('package'), event_date: v('date'), venue: v('venue'), guests: plainNumber(v('guests')), message: v('message') }),
       link: () => waLink(cat.whatsapp, t.waIntro, [
         [t.waLabels.name, v('name')], [t.waLabels.phone, normalisePhone(v('phone')) ?? v('phone')],
         [t.waLabels.package, pick.selectedOptions[0]?.textContent ?? ''], [t.waLabels.date, v('date') ? dayText(v('date')) : ''],
-        [t.waLabels.venue, v('venue')], [t.waLabels.guests, v('guests')], [t.waLabels.message, v('message').replace(/\s+/g, ' ')],
+        [t.waLabels.venue, v('venue')], [t.waLabels.guests, plainNumber(v('guests'))], [t.waLabels.message, v('message').replace(/\s+/g, ' ')],
       ]),
     });
   });

@@ -29,20 +29,19 @@ import { wholesale as t, enquiry, cart } from '../content/site';
 
 <script>
   import { $, normalisePhone } from '../lib/client';
-  import { connect, loadCatalog, waLink } from '../lib/enquiry';
+  import { connect, loadCatalog, waLink, plainNumber } from '../lib/enquiry';
   import { wholesale as t } from '../content/site';
 
   const form = $<HTMLFormElement>('#form');
   const v = (n: string) => (form.elements.namedItem(n) as HTMLInputElement).value.trim();
-  let whatsapp: string | undefined;
-  loadCatalog().then((c) => { whatsapp = c?.whatsapp; });
+  const catalog = loadCatalog();   // the WhatsApp number is a setting; the form waits for it
 
   connect({
     type: 'wholesale', form,
-    answers: () => ({ business: v('business'), area: v('area'), phone: v('phone'), kg_per_month: v('kg') }),
-    link: () => waLink(whatsapp, t.waIntro, [
+    answers: () => ({ business: v('business'), area: v('area'), phone: v('phone'), kg_per_month: plainNumber(v('kg')) }),
+    link: async () => waLink((await catalog)?.whatsapp, t.waIntro, [
       [t.waLabels.business, v('business')], [t.waLabels.area, v('area')],
-      [t.waLabels.phone, normalisePhone(v('phone')) ?? v('phone')], [t.waLabels.kg, v('kg')],
+      [t.waLabels.phone, normalisePhone(v('phone')) ?? v('phone')], [t.waLabels.kg, plainNumber(v('kg'))],
     ]),
   });
 </script>

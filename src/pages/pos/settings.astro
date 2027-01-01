@@ -114,9 +114,11 @@ const t = pos.settings;
       e.preventDefault();
       const code = $<HTMLInputElement>('#new-code');
       // A new package starts hidden: the owner writes the text first, then ticks "Active".
-      await call('pos_set_event_package', { p_code: code.value.trim(), p_patch: { name: code.value.trim(), active: false } });
-      code.value = '';
-      await load();
+      try {
+        await call('pos_set_event_package', { p_code: code.value.trim(), p_patch: { new: true, name: code.value.trim(), active: false } });
+        code.value = '';
+        await load();
+      } catch { /* call() shows the error */ }
     });
   });
 </script>

@@ -53,16 +53,37 @@ try {
   assert.equal((await db(`select count(*)::int as n from leads`))[0].n, 0);
   step('/wholesale: no prices on the page; an empty form and a wrong phone number save nothing');
 
-  await me.fill('#phone', '012-345 6789');
+  assert.equal(await me.locator('#form a[href="/privacy/"]').count(), 1);                    // PDPA consent, linked to /privacy
+  await me.fill('#phone', '012-345 6789'); await me.fill('#kg', '12.50');
+  await me.uncheck('#consent'); await me.click('button[type=submit]');                      // no consent
+  await me.waitForTimeout(300);
+  assert.equal((await db(`select count(*)::int as n from leads`))[0].n, 0);
+  await me.check('#consent');
+  // the network fails on the first try: our own text, a WhatsApp link, and the second try sends the SAME key
+  const keys = [];
+  let failNext = true;
+  await phoneCtx.route('**/functions/v1/api', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.action !== 'enquiry') return route.continue();
+    keys.push(body.idempotency_key);
+    if (failNext) { failNext = false; await fetch(`${stack.url}/functions/v1/api`, { method: 'POST', body: route.request().postData() }); return route.abort(); }   // saved, but the answer is lost
+    return route.continue();
+  });
+  await me.click('button[type=submit]');
+  await me.getByText('We cannot send your enquiry now').waitFor();
+  assert.match(await me.locator('#error a').getAttribute('href'), /^https:\/\/wa\.me\/60127811730\?text=/);
+  assert.equal(await me.locator('button[type=submit]').isEnabled(), true);
   await me.click('button[type=submit]');
   await me.waitForURL(/wa\.me/);
+  assert.equal(keys.length, 2); assert.equal(keys[0], keys[1]);
+  await phoneCtx.unroute('**/functions/v1/api');
   assert.match(wa[0], /^https:\/\/wa\.me\/60127811730\?text=/);
-  assert.equal(waText(), 'Hi Kool Guys, please send me the wholesale plan.\nBusiness: Kopi Kita Cafe\nArea: Bangi\nPhone: +60123456789\nEstimated kg per month: 12');
+  assert.equal(waText(), 'Hi Kool Guys, please send me the wholesale plan.\nBusiness: Kopi Kita Cafe\nArea: Bangi\nPhone: +60123456789\nEstimated kg per month: 12.5');
   let leads = await db(`select * from leads order by created_at`);
   assert.equal(leads.length, 1);
   assert.deepEqual([leads[0].type, leads[0].source, leads[0].status], ['wholesale', 'web', 'new']);
-  assert.deepEqual(leads[0].payload, { business: 'Kopi Kita Cafe', area: 'Bangi', phone: '+60123456789', kg_per_month: 12 });
-  step('/wholesale: the lead is saved (wholesale, web), then WhatsApp opens with the 4 answers');
+  assert.deepEqual(leads[0].payload, { business: 'Kopi Kita Cafe', area: 'Bangi', phone: '+60123456789', kg_per_month: 12.5 });
+  step('/wholesale: no consent saves nothing; a lost answer and a second try make ONE lead; then WhatsApp opens with the 4 answers');
 
   // ---- /events
   await me.goto(`${BASE}/events/`);
@@ -98,7 +119,7 @@ try {
     const rows = ${JSON.stringify((await db(`select payload from notifications_log where event = 'lead_new' and channel = 'email' order by id`)).map((r) => r.payload))};
     console.log(JSON.stringify(rows.map((payload) => emailFor("lead_new", { site_url: "https://shop.test", payload }))));`], { encoding: 'utf8' }));
   assert.equal(mail[0].subject, 'New wholesale enquiry - Kopi Kita Cafe');
-  assert.match(mail[0].text, /Business: Kopi Kita Cafe\nArea: Bangi\nEstimate: 12 kg per month[\s\S]*https:\/\/shop\.test\/pos\/leads\//);
+  assert.match(mail[0].text, /Business: Kopi Kita Cafe\nArea: Bangi\nEstimate: 12\.5 kg per month[\s\S]*https:\/\/shop\.test\/pos\/leads\//);
   assert.match(mail[1].subject, /^New event enquiry - Espresso bar, /);
   for (const m of mail) assert.doesNotMatch(m.subject + m.text, /\+60|0123456789|Aina/);
   step('alerts: Telegram gets the type and the /pos link only; the shop email has no phone number and no name');
@@ -112,7 +133,7 @@ try {
   await pos.locator('article.order').nth(1).waitFor();
   assert.equal(await pos.locator('#count').innerText(), '2 leads');
   const card = pos.locator('article.order', { hasText: 'Kopi Kita Cafe' });
-  assert.match(await card.innerText(), /Wholesale[\s\S]*Bangi[\s\S]*\+60123456789[\s\S]*12/);
+  assert.match(await card.innerText(), /Wholesale[\s\S]*Bangi[\s\S]*\+60123456789[\s\S]*12\.5/);
   assert.match(await card.getByRole('link', { name: 'WhatsApp this lead' }).getAttribute('href'), /^https:\/\/wa\.me\/60123456789\?text=Hi%20Kopi%20Kita%20Cafe/);
   await card.getByLabel('Status').selectOption('sampled');
   await card.getByLabel('Notes').fill('Sent 2 bags on Monday.');
@@ -122,6 +143,23 @@ try {
   let l = (await db(`select * from leads where type = 'wholesale'`))[0];
   assert.deepEqual([l.status, l.notes, l.owner_staff_id], ['sampled', 'Sent 2 bags on Monday.', partner]);
   await shot(pos, 's3-leads');
+
+  // A second tablet still shows the old status "New". It changes only the owner: the status and the notes of the colleague stay.
+  const pos2 = await tabletCtx.newPage();
+  await pos2.goto(`${BASE}/pos/leads/`);
+  await pos2.locator('article.order', { hasText: 'Kopi Kita Cafe' }).waitFor();
+  await db(`update leads set status = 'contacted', notes = 'Colleague wrote this.' where type = 'wholesale'`);
+  const stale = pos2.locator('article.order', { hasText: 'Kopi Kita Cafe' });
+  await pos2.locator('article.order', { hasText: 'Aina Test' }).getByLabel('Notes').fill('typed, not saved');
+  await stale.getByRole('button', { name: 'Save' }).click();
+  await pos2.locator('#flash .good').waitFor();
+  l = (await db(`select * from leads where type = 'wholesale'`))[0];
+  assert.deepEqual([l.status, l.notes], ['contacted', 'Colleague wrote this.']);
+  assert.equal(await pos2.locator('article.order', { hasText: 'Kopi Kita Cafe' }).getByLabel('Notes').inputValue(), 'Colleague wrote this.');   // the card shows the new values
+  assert.equal(await pos2.locator('article.order', { hasText: 'Aina Test' }).getByLabel('Notes').inputValue(), 'typed, not saved');           // the other card keeps its text
+  await pos2.close();
+  await db(`update leads set status = 'sampled', notes = 'Sent 2 bags on Monday.' where type = 'wholesale'`);
+  await pos.reload(); await pos.locator('article.order').nth(1).waitFor();
 
   const ownerName = (await db(`select name from staff where role = 'owner'`))[0].name;
   const card2 = pos.locator('article.order', { hasText: 'Kopi Kita Cafe' });
@@ -137,7 +175,7 @@ try {
   await pos.getByText('No leads here.').waitFor();
   await pos.locator('#statuses').getByRole('button', { name: 'Open' }).click();
   await pos.locator('article.order', { hasText: 'Aina Test' }).waitFor();
-  step('/pos leads: login needed; status, owner and notes are saved; the filters work');
+  step('/pos leads: login needed; status, owner and notes are saved; an old page does not undo the work of a colleague; the filters work');
 
   // ---- the owner changes a package, with no new code
   await pos.evaluate(() => { localStorage.clear(); });
@@ -152,12 +190,17 @@ try {
   const w = pos.locator('#packages tr', { hasText: 'WORKSHOP' });
   await w.locator('input[type=checkbox]').uncheck(); await w.getByRole('button', { name: 'Save' }).click();
   await pos.waitForTimeout(600);
+  await pos.fill('#new-code', 'FILTER_BAR'); await pos.click('#new-package button');        // a code that exists
+  await pos.getByText('This code is already in the list').waitFor();
+  assert.deepEqual(Object.values((await db(`select name, active from event_packages where code = 'FILTER_BAR'`))[0]), ['Filter brew bar', true]);
+  await pos.fill('#new-code', 'TEAM_DAY'); await pos.click('#new-package button');
+  await pos.locator('#packages tr', { hasText: 'TEAM_DAY' }).waitFor();                      // a new package starts hidden
   assert.ok(await pos.locator('#rules tr', { hasText: 'enquiry_whatsapp' }).count());
   assert.ok(await pos.locator('#rules tr', { hasText: 'event_min_days' }).count());
   await me.goto(`${BASE}/events/`);
   await me.locator('#packages .card').nth(2).waitFor();
   assert.deepEqual(await me.locator('#packages .card h3').allInnerTexts(), ['Filter brew bar', 'Espresso bar', 'Coffee tasting']);
-  step('/pos settings: the owner changes and hides a package; /events shows the change');
+  step('/pos settings: the owner changes and hides a package; a code that exists is refused; /events shows the change');
 
   // ---- API abuse
   const ok = (over = {}) => ({ action: 'enquiry', type: 'wholesale', idempotency_key: crypto.randomUUID(), business: 'Test Cafe', area: 'KL', phone: '0198887777', kg_per_month: '5', consent: true, ...over });
@@ -169,10 +212,9 @@ try {
   assert.equal((await api(ok({ kg_per_month: '5', price_sen: 1, status: 'won', owner_staff_id: partner, source: 'staff' })))[0], 200);   // extra values are ignored
   const extra = (await db(`select * from leads where payload->>'business' = 'Test Cafe'`))[0];
   assert.deepEqual([extra.status, extra.source, extra.owner_staff_id, Object.keys(extra.payload).sort().join()], ['new', 'web', null, 'area,business,kg_per_month,phone']);
-  assert.equal((await api(ok({ phone: '0197776666' })))[0], 200);                             // 5th call from this address in the hour
   const [code, body] = await api(ok({ phone: '0196665555' }));
   assert.deepEqual([code, body.error], [429, 'RATE_LIMITED']);
-  assert.equal((await db(`select count(*)::int as n from leads`))[0].n, 4);
+  assert.equal((await db(`select count(*)::int as n from leads`))[0].n, 3);                 // the 5 calls before: 2 for /wholesale (one lead), /events, the early date, Test Cafe
   step('API: honeypot, no consent, wrong type, early date and the 6th call in one hour are refused; extra values are ignored');
 
   assert.deepEqual(errors, [], 'no JavaScript errors in the pages');

@@ -35,13 +35,21 @@ on conflict (key) do nothing;
 
 -- ---------------------------------------------------------------- public: catalogue
 
+-- The owner types this setting by hand. A value such as 7.5 or -1 must not break the forms.
+create function public._event_min_days() returns integer
+language sql stable security definer set search_path = public as $$
+  select coalesce((select least(greatest(floor((s.value #>> '{}')::numeric), 0), 365)::integer
+                   from public.settings s
+                   where s.key = 'event_min_days' and jsonb_typeof(s.value) = 'number'), 7)
+$$;
+
 -- What the enquiry pages need. No prices, no internal fields.
 create function public.enquiry_catalog() returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
     'whatsapp', regexp_replace(coalesce(public._setting('enquiry_whatsapp') #>> '{}', ''), '[^0-9]', '', 'g'),
-    'event_min_days', greatest(public._setting_int('event_min_days', 7), 0),
-    'event_first_date', (public.kl_today() + greatest(public._setting_int('event_min_days', 7), 0))::text,
+    'event_min_days', public._event_min_days(),
+    'event_first_date', (public.kl_today() + public._event_min_days())::text,
     'packages', coalesce((select jsonb_agg(jsonb_build_object('code', code, 'name', name, 'description', description)
                                            order by sort, name)
                           from public.event_packages where active), '[]'::jsonb))
@@ -69,13 +77,16 @@ declare
   v_kg      numeric;
   v_guests  integer;
   v_date    date;
-  v_min     integer := greatest(public._setting_int('event_min_days', 7), 0);
+  v_min     integer;
   v_pkg     public.event_packages;
 begin
   if v_type is null or v_type not in ('wholesale', 'event') then perform public._fail('BAD_REQUEST'); end if;
   if v_key is null or length(v_key) < 16 or length(v_key) > 80 then perform public._fail('BAD_IDEMPOTENCY_KEY'); end if;
   if v_phone !~ '^\+60[1-9][0-9]{7,9}$' then perform public._fail('BAD_PHONE'); end if;
   if coalesce((p->>'consent')::boolean, false) is not true then perform public._fail('NO_CONSENT'); end if;
+
+  -- one at a time for each phone number, so that the limit below counts correctly
+  perform pg_advisory_xact_lock(hashtextextended('lead:' || v_phone, 0));
 
   -- a second try with the same key (double tap, network failure): nothing new
   if exists (select 1 from public.leads where idempotency_key = v_key) then
@@ -105,6 +116,7 @@ begin
       v_date := null;       -- for example 2027-02-30
     end;
     if v_date is null or v_date > public.kl_today() + 730 then perform public._fail('BAD_EVENT_DATE'); end if;
+    v_min := public._event_min_days();
     if v_date < public.kl_today() + v_min then
       perform public._fail('EVENT_TOO_SOON', (public.kl_today() + v_min)::text);
     end if;
@@ -118,11 +130,13 @@ begin
       'venue', v_b, 'guests', v_guests);
   end if;
 
-  -- one phone number cannot fill the list
+  -- One phone number cannot fill the list: after 3 enquiries in 24 hours, nothing more is saved.
+  -- The answer stays "ok". The number is not verified, so an error here would let a stranger
+  -- block a real customer; this way the customer still goes to WhatsApp, and staff have 3 leads.
   if (select count(*) from public.leads l
       where l.type in ('wholesale', 'event') and l.source = 'web' and l.payload->>'phone' = v_phone
         and l.created_at > now() - interval '24 hours') >= 3 then
-    perform public._fail('RATE_LIMITED');
+    return jsonb_build_object('ok', true);
   end if;
 
   insert into public.leads (type, source, payload, consent_at, idempotency_key)
@@ -154,7 +168,9 @@ begin
     perform public._fail('BAD_VALUE', 'status');
   end if;
   if p_notes is not null and length(p_notes) > 2000 then perform public._fail('BAD_VALUE', 'notes'); end if;
-  if p_owner is not null and not exists (select 1 from public.staff s where s.user_id = p_owner and s.active) then
+  -- a new owner must be active staff; the present owner stays valid after that person leaves
+  if p_owner is not null and p_owner is distinct from v_old.owner_staff_id
+     and not exists (select 1 from public.staff s where s.user_id = p_owner and s.active) then
     perform public._fail('BAD_VALUE', 'owner');
   end if;
   update public.leads
@@ -171,6 +187,7 @@ begin
 end $$;
 
 -- The owner changes the event packages in /pos > Settings. A new code makes a new package.
+-- "new": true in the patch = this must be a new package (a code that exists is refused).
 create function public.pos_set_event_package(p_code text, p_patch jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -181,6 +198,7 @@ declare
 begin
   if coalesce(p_code, '') !~ '^[A-Z0-9_]{2,30}$' then perform public._fail('BAD_VALUE', 'code'); end if;
   select * into v_old from public.event_packages where code = p_code for update;
+  if found and coalesce(p_patch->>'new', '') = 'true' then perform public._fail('CODE_EXISTS', p_code); end if;
   v_name := public._one_line(coalesce(p_patch->>'name', v_old.name));
   v_desc := public._one_line(coalesce(p_patch->>'description', v_old.description, ''));
   if length(v_name) < 2 or length(v_name) > 80 then perform public._fail('BAD_VALUE', 'name'); end if;
@@ -194,7 +212,7 @@ begin
         active = coalesce((p_patch->>'active')::boolean, public.event_packages.active),
         sort = coalesce((p_patch->>'sort')::integer, public.event_packages.sort),
         updated_at = now();
-  perform public._audit('event_package.set', 'event_package', p_code, jsonb_build_object('patch', p_patch, 'old', to_jsonb(v_old)));
+  perform public._audit('event_package.set', 'event_package', p_code, jsonb_build_object('patch', p_patch - 'new', 'old', to_jsonb(v_old)));
   return jsonb_build_object('ok', true);
 end $$;
 

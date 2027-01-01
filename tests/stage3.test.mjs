@@ -95,6 +95,8 @@ test('the message texts: Telegram gives the type and the /pos link only', async 
 });
 
 test('wholesale: each wrong answer is refused with its own code', async () => {
+  const count = () => val(admin, `select count(*)::int from leads`);
+  const n = await count();
   await fails(submit(wholesale({ business: ' ' })), 'KG:BAD_BUSINESS');
   await fails(submit(wholesale({ business: 'x'.repeat(121) })), 'KG:BAD_BUSINESS');
   await fails(submit(wholesale({ area: '' })), 'KG:BAD_AREA');
@@ -105,7 +107,7 @@ test('wholesale: each wrong answer is refused with its own code', async () => {
   await fails(submit(wholesale({ idempotency_key: 'short' })), 'KG:BAD_IDEMPOTENCY_KEY');
   await fails(submit(wholesale({ type: 'waitlist' })), 'KG:BAD_REQUEST');
   await fails(submit(wholesale({ type: null })), 'KG:BAD_REQUEST');
-  assert.equal(await val(admin, `select count(*)::int from leads where payload->>'business' = ' '`), 0);
+  assert.equal(await count(), n, 'a refused form saves nothing');
 });
 
 test('event: the date must be at least event_min_days ahead', async () => {
@@ -122,6 +124,12 @@ test('event: the date must be at least event_min_days ahead', async () => {
   await fails(submit(await event({ event_date: await klDay(13) })), 'KG:EVENT_TOO_SOON');
   assert.equal((await val(anon, `select enquiry_catalog()`)).event_first_date, await klDay(14));
   await submit(await event({ event_date: await klDay(14) }));
+  // a value typed wrong by the owner does not break the forms
+  for (const [typed, days] of [['7.5', 7], ['-3', 0], ['9999', 365]]) {
+    await owner.query(`select pos_set_setting('event_min_days', $1::jsonb)`, [typed]);
+    assert.equal((await val(anon, `select enquiry_catalog()`)).event_min_days, days);
+    await submit(wholesale());
+  }
   await owner.query(`select pos_set_setting('event_min_days', '7'::jsonb)`);
 });
 
@@ -137,11 +145,23 @@ test('event: each wrong answer is refused with its own code', async () => {
   assert.equal((await lead(long.idempotency_key)).payload.message.length, 1000);
 });
 
-test('one phone number cannot fill the list: the 4th enquiry in 24 hours is refused', async () => {
+test('one phone number cannot fill the list: the 4th enquiry in 24 hours is not saved', async () => {
   const phone = newPhone();
   for (let i = 0; i < 3; i++) await submit(wholesale({ phone }));
-  await fails(submit(wholesale({ phone })), 'KG:RATE_LIMITED');
-  await fails(submit(await event({ phone })), 'KG:RATE_LIMITED');
+  // The answer stays ok (a stranger must not be able to block a real customer), but nothing more is saved.
+  const more = wholesale({ phone });
+  assert.deepEqual(await submit(more), { ok: true });
+  assert.deepEqual(await submit(await event({ phone })), { ok: true });
+  assert.equal(await lead(more.idempotency_key), undefined);
+  assert.equal(await val(admin, `select count(*)::int from leads where payload->>'phone' = $1`, [phone]), 3);
+  assert.equal(await val(admin, `select count(*)::int from notifications_log n join leads l on l.id::text = n.ref where l.payload->>'phone' = $1`, [phone]), 6);
+  // 4 forms at the same moment from a number that has 2 leads: only 1 more is saved
+  const p2 = newPhone();
+  await submit(wholesale({ phone: p2 })); await submit(wholesale({ phone: p2 }));
+  const conns = await Promise.all([1, 2, 3, 4].map(() => connectAs('service_role')));
+  await Promise.all(conns.map((c) => submit(wholesale({ phone: p2 }), c)));
+  await Promise.all(conns.map((c) => c.end()));
+  assert.equal(await val(admin, `select count(*)::int from leads where payload->>'phone' = $1`, [p2]), 3);
   await admin.query(`update leads set created_at = now() - interval '25 hours' where payload->>'phone' = $1`, [phone]);
   await submit(wholesale({ phone }));
 });
@@ -149,6 +169,7 @@ test('one phone number cannot fill the list: the 4th enquiry in 24 hours is refu
 test('/pos leads: staff change the status, the owner of the lead and the notes', async () => {
   const p = wholesale();
   await submit(p);
+  const other = wholesale(); await submit(other); const wholesaleKey = other.idempotency_key;
   const id = (await lead(p.idempotency_key)).id;
   assert.equal((await staff.query(`select id from leads where id = $1`, [id])).rowCount, 1);
   assert.equal((await stranger.query(`select id from leads`)).rowCount, 0);
@@ -174,6 +195,15 @@ test('/pos leads: staff change the status, the owner of the lead and the notes',
   await fails(staff.query(`select pos_update_lead(p_lead => $1, p_notes => $2)`, [id, 'n'.repeat(2001)]), 'KG:BAD_VALUE');
   await fails(staff.query(`select pos_update_lead($1, 'won')`, [randomUUID()]), 'KG:NOT_FOUND');
   await fails(stranger.query(`select pos_update_lead($1, 'won')`, [id]), 'KG:NOT_STAFF');
+  // the owner of the lead leaves the company: the lead can still be worked on, and handed over
+  await staff.query(`select pos_update_lead(p_lead => $1, p_owner => $2)`, [id, staffId]);
+  const gone = await newStaff(admin, 'partner');
+  await admin.query(`update leads set owner_staff_id = $2 where id = $1`, [id, gone]);
+  await admin.query(`update staff set active = false where user_id = $1`, [gone]);
+  await staff.query(`select pos_update_lead($1, 'contacted', 'Called again.', $2)`, [id, gone]);
+  assert.deepEqual(Object.values(await one(admin, `select status, owner_staff_id from leads where id = $1`, [id])), ['contacted', gone]);
+  await fails(owner.query(`select pos_update_lead(p_lead => $1, p_owner => $2)`, [(await lead(wholesaleKey)).id, gone]), 'KG:BAD_VALUE');
+  await staff.query(`select pos_update_lead(p_lead => $1, p_owner => $2)`, [id, ownerId]);
   await fails(staff.query(`update leads set status = 'won' where id = $1`, [id]), 'permission denied');
   await fails(staff.query(`insert into leads (type, source) values ('wholesale', 'staff')`), 'permission denied');
   assert.ok(await val(admin, `select count(*)::int from audit_log where action = 'lead.update' and entity_id = $1`, [id]) >= 7);
@@ -204,6 +234,10 @@ test('event packages: only the owner changes them, and a new code makes a new pa
   await fails(owner.query(`select pos_set_event_package('CUPPING', '{"name": "X"}'::jsonb)`), 'KG:BAD_VALUE');
   await fails(owner.query(`select pos_set_event_package('CUPPING', '{"active": "yes"}'::jsonb)`), 'KG:BAD_VALUE');
   await fails(owner.query(`select pos_set_event_package('NEW_ONE', '{}'::jsonb)`), 'KG:BAD_VALUE');   // a new package needs a name
+  // "Add package" with a code that exists must not overwrite the live package
+  await fails(owner.query(`select pos_set_event_package('CUPPING', '{"new": true, "name": "CUPPING", "active": false}'::jsonb)`), 'KG:CODE_EXISTS');
+  assert.deepEqual(Object.values(await one(admin, `select name, active from event_packages where code = 'CUPPING'`)), ['Cupping session', true]);
+  await owner.query(`select pos_set_event_package('DRAFT_ONE', '{"new": true, "name": "DRAFT_ONE", "active": false}'::jsonb)`);
   await owner.query(`select pos_set_event_package('TEAM_DAY', $1::jsonb)`, [JSON.stringify({ name: 'Team day', description: 'Coffee for your team.', sort: 5, active: true })]);
   await owner.query(`select pos_set_event_package('WORKSHOP', '{"name": "Home brew workshop"}'::jsonb)`);
   const cat = await val(anon, `select enquiry_catalog()`);
@@ -211,8 +245,8 @@ test('event packages: only the owner changes them, and a new code makes a new pa
   const w = cat.packages.find((p) => p.code === 'WORKSHOP');
   assert.equal(w.name, 'Home brew workshop');
   assert.match(w.description, /hands-on class/);                       // a value that is not in the patch stays
-  assert.equal(await val(admin, `select count(*)::int from audit_log where action = 'event_package.set'`), 4);
-  assert.equal((await staff.query(`select code from event_packages`)).rowCount, 5);
+  assert.equal(await val(admin, `select count(*)::int from audit_log where action = 'event_package.set'`), 5);
+  assert.equal((await staff.query(`select code from event_packages`)).rowCount, 6);
   assert.equal((await stranger.query(`select code from event_packages`)).rowCount, 0);
   await owner.query(`select pos_set_event_package('TEAM_DAY', '{"active": false}'::jsonb)`);
 });
@@ -235,4 +269,17 @@ test('access: row level security is on, and the backup and the restore know the 
   for (const f of ['supabase/functions/api/lib/export.ts', 'scripts/restore.mjs']) {
     assert.match(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /event_packages/);
   }
+});
+
+test('the shop email of a new lead goes through the real context: shop mailbox, no phone number', async () => {
+  const p = wholesale({ business: 'Mail Test Cafe' });
+  await submit(p);
+  const l = await lead(p.idempotency_key);
+  const n = await one(admin, `select id, payload from notifications_log where ref = $1 and channel = 'email'`, [l.id]);
+  const ctx = await val(server, `select notification_context($1)`, [n.id]);
+  assert.equal(ctx.shop_email, 'koolguyscoffeeroastery@gmail.com');
+  assert.match(ctx.site_url, /^https:\/\//);
+  assert.equal(ctx.order, undefined); assert.equal(ctx.subscription, undefined); assert.equal(ctx.customer_name, undefined);
+  assert.equal(JSON.stringify([ctx, n.payload]).includes(p.phone), false);
+  assert.deepEqual(n.payload, { type: 'wholesale', business: 'Mail Test Cafe', area: 'Bangi', kg_per_month: 10 });
 });

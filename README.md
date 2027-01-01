@@ -1,7 +1,7 @@
 # Kool Guys Coffee Roastery - technical core
 
 One Supabase database, one web app: public shop, bean subscription, staff POS at `/pos`.
-Stage 1 (shop, stock, POS) and Stage 2 (subscription) are built. The subscription is closed until `subscription_enabled` = `true`. Stage 3 (enquiry pages) is not built yet.
+Stage 1 (shop, stock, POS) and Stage 2 (subscription) are built. The subscription is closed until `subscription_enabled` = `true`. Stage 3 (enquiry pages `/wholesale` and `/events`, leads list in `/pos`) is built.
 
 **Private repo.** `docs/*.pdf` is ignored by git because the plan contains costs and margins.
 
@@ -131,7 +131,7 @@ How it works:
 - NO prices on these pages, in `enquiry_catalog()` or in `src/content/site.ts`. Staff send the wholesale plan and the event quotation on WhatsApp.
 - One form = one lead (`type` wholesale or event, `source` web, `status` new). The statuses are: new, contacted, sampled, won, lost.
 - Alerts for a new lead: Telegram staff group (type and `/pos/leads` link only) and an email to the shop mailbox (no phone number, no name of a person). The phone number is only in `/pos` > Leads.
-- Limits: 5 enquiries for each internet address in one hour, and 3 for each phone number in 24 hours.
+- Limits: 5 enquiries for each internet address in one hour. After 3 enquiries from one phone number in 24 hours, more enquiries from that number are not saved (the customer still goes to WhatsApp).
 - The event packages are in the table `event_packages`. The owner changes them in `/pos` > Settings.
 - The first worker on a lead becomes its owner. Change the owner in the lead card.
 
