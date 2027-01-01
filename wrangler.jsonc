@@ -3,6 +3,12 @@
   // _redirects and _headers in ./dist are applied by Cloudflare.
   "name": "koolguys-roastery",
   "compatibility_date": "2026-12-01",
+  // Keep the workers.dev address on: links that were sent before the domain use it.
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "koolguysroastery.com.my", "custom_domain": true },
+    { "pattern": "www.koolguysroastery.com.my", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./dist",
     "not_found_handling": "404-page"
