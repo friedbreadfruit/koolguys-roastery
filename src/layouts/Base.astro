@@ -16,6 +16,8 @@ const { title, noindex = false } = Astro.props;
       <a href="/"><strong>{business.name}</strong></a>
       <nav aria-label="Main">
         <a href="/">{nav.shop}</a>
+        <a href="/wholesale/">{nav.wholesale}</a>
+        <a href="/events/">{nav.events}</a>
         <a href="/cart/">{nav.cart} (<span data-cart-count>0</span>)</a>
       </nav>
     </header>

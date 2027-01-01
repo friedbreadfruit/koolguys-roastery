@@ -11,7 +11,7 @@ export const business = {
   instagram: 'https://www.instagram.com/koolguysroastery.my/',
 };
 
-export const nav = { shop: 'Shop', cart: 'Cart', terms: 'Terms', privacy: 'Privacy' };
+export const nav = { shop: 'Shop', cart: 'Cart', wholesale: 'Wholesale', events: 'Events', terms: 'Terms', privacy: 'Privacy' };
 
 export const shop = {
   title: 'Coffee',
@@ -168,6 +168,53 @@ export const my = {
   renew: 'Renew', renewText: 'Buy the same plan again, or choose another one.',
 };
 
+// ---------------------------------------------------------------- enquiry pages
+// NO prices, NO price list and NO tiers on these pages. Staff send them on WhatsApp.
+
+export const enquiry = {
+  phone: 'Phone or WhatsApp number (Malaysia)',
+  consent: 'I agree that Kool Guys Coffee Roastery uses my details to answer this enquiry, as written in the',
+  submit: 'Send and open WhatsApp',
+  submitting: 'Sending...',
+  doneTitle: 'Thank you. We have your enquiry.',
+  doneText: 'WhatsApp opens now with your answers. Send the message there, and our team will reply.',
+  doneNoWhatsapp: 'Our team will contact you on your phone number.',
+  openWhatsapp: 'Open WhatsApp',
+  failWhatsapp: 'You can also send your enquiry directly on WhatsApp:',
+  loading: 'Loading...',
+};
+
+export const wholesale = {
+  title: 'Wholesale coffee',
+  intro: 'We supply cafes and offices with fresh roasted coffee from our roastery in Kajang.',
+  how: 'Tell us about your business in the 4 fields below. Then WhatsApp us for the wholesale plan. Our team sends it to you there.',
+  business: 'Cafe or business name',
+  area: 'Area',
+  areaHint: 'Example: Kajang, Bangsar, Johor Bahru',
+  kg: 'Estimated kg per month',
+  kgHint: 'An estimate is enough. Example: 10',
+  waIntro: 'Hi Kool Guys, please send me the wholesale plan.',
+  waLabels: { business: 'Business', area: 'Area', phone: 'Phone', kg: 'Estimated kg per month' },
+};
+
+export const events = {
+  title: 'Coffee for your event',
+  intro: 'We bring coffee to your event, or teach your group to brew. We serve coffee only, no food.',
+  how: 'Choose a package and tell us about your event. Then WhatsApp opens with your answers, and our team sends you a quotation there.',
+  packagesTitle: 'Packages',
+  none: 'We do not take event enquiries on this page now. Contact us on WhatsApp or by email.',
+  loadError: 'We cannot load the packages now. Reload the page.',
+  name: 'Name',
+  package: 'Package',
+  date: 'Event date',
+  dateHint: (days: number, first: string) => `The earliest date is ${first} (${days} days from today).`,
+  venue: 'Venue or area',
+  guests: 'Number of guests',
+  message: 'Message (optional)',
+  waIntro: 'Hi Kool Guys, I have an event enquiry.',
+  waLabels: { name: 'Name', phone: 'Phone', package: 'Package', date: 'Event date', venue: 'Venue or area', guests: 'Guests', message: 'Message' },
+};
+
 export const footer = { contact: 'Contact', pickupPoint: 'Roastery and pickup point' };
 
 export const terms = {
@@ -205,11 +252,11 @@ export const terms = {
 
 export const privacy = {
   title: 'Privacy Notice',
-  updated: 'Last updated: 18 December 2026',
+  updated: 'Last updated: 2 January 2027',
   sections: [
     ['Who we are', `${business.legal}, trading as ${business.name}. This notice is given under the Personal Data Protection Act 2010 (PDPA) of Malaysia.`],
-    ['What we collect', 'Your name, phone number, email address, delivery address, the items you order and your payment reference. If you turn on Telegram reminders: your Telegram chat ID.'],
-    ['Why we collect it', 'To process and deliver your order, to confirm your payment, to tell you about your order or subscription, and to keep the records that the law requires.'],
+    ['What we collect', 'Your name, phone number, email address, delivery address, the items you order and your payment reference. If you send a wholesale or an event enquiry: your business name, your area and the details of your event. If you turn on Telegram reminders: your Telegram chat ID.'],
+    ['Why we collect it', 'To process and deliver your order, to confirm your payment, to tell you about your order or subscription, to answer your enquiry, and to keep the records that the law requires.'],
     ['Who receives it', 'Our staff, our courier (name, phone and address, for a delivery), and the service providers that run this website and send our emails. We do not sell your data.'],
     ['How long we keep it', 'As long as we need it for the purposes above and for our legal and tax records.'],
     ['Your choices', `You can ask to see or correct your personal data, or to limit how we use it. Email ${business.email}. If you do not give the data marked as required, we cannot process your order.`],
@@ -223,7 +270,7 @@ export const privacy = {
 export const pos = {
   title: 'Kool Guys POS',
   login: { title: 'Staff login', email: 'Email', password: 'Password', submit: 'Log in', failed: 'Login failed. Check your email and password.', notStaff: 'This account is not a staff account.' },
-  nav: { orders: 'Orders', sale: 'Walk-in sale', stock: 'Stock', claim: 'Claim', bookings: 'Bookings', subscriptions: 'Subscriptions', dashboard: 'Overview', settings: 'Settings', logout: 'Log out' },
+  nav: { orders: 'Orders', sale: 'Walk-in sale', stock: 'Stock', claim: 'Claim', bookings: 'Bookings', subscriptions: 'Subscriptions', leads: 'Leads', dashboard: 'Overview', settings: 'Settings', logout: 'Log out' },
   orders: {
     title: 'Orders', refresh: 'Refresh', none: 'No orders.',
     filters: { open: 'Open', pending_payment: 'To pay', paid: 'Paid', ready: 'Ready', completed: 'Completed', cancelled: 'Cancelled', all: 'All' } as Record<string, string>,
@@ -298,4 +345,30 @@ export const pos = {
     rulesTitle: 'Business rules', rulesHint: 'Values are in JSON form: text in "double quotes", numbers plain, true / false.',
   },
   error: 'Error',
+};
+
+// ---------------------------------------------------------------- staff POS: leads (Stage 3)
+
+export const posLeads = {
+  title: 'Leads', refresh: 'Refresh', none: 'No leads here.',
+  types: { all: 'All', wholesale: 'Wholesale', event: 'Events', waitlist: 'Waitlist' } as Record<string, string>,
+  statuses: { open: 'Open', new: 'New', contacted: 'Contacted', sampled: 'Sampled', won: 'Won', lost: 'Lost', all: 'All' } as Record<string, string>,
+  statusName: { new: 'New', contacted: 'Contacted', sampled: 'Sampled', won: 'Won', lost: 'Lost' } as Record<string, string>,
+  typeName: { wholesale: 'Wholesale', event: 'Event', waitlist: 'Subscription waitlist' } as Record<string, string>,
+  source: { web: 'website', staff: 'typed in by staff' } as Record<string, string>,
+  fields: {
+    business: 'Business', name: 'Name', area: 'Area', phone: 'Phone', email: 'Email', kg_per_month: 'Kg per month', plan: 'Plan',
+    package_name: 'Package', event_date: 'Event date', venue: 'Venue or area', guests: 'Guests', message: 'Message',
+  } as Record<string, string>,
+  status: 'Status', owner: 'Owner', noOwner: 'No owner', notes: 'Notes', save: 'Save', saved: 'Saved.',
+  whatsapp: 'WhatsApp this lead',
+  waHello: (who: string) => `Hi ${who}, this is Kool Guys Coffee Roastery. Thank you for your enquiry.`,
+  count: (n: number) => `${n} ${n === 1 ? 'lead' : 'leads'}`,
+};
+
+export const posPackages = {
+  title: 'Event packages',
+  hint: 'The /events page shows the active packages. Do not put prices here: staff send the quotation on WhatsApp.',
+  name: 'Name', description: 'Description', sort: 'Order', active: 'Active', save: 'Save', saved: 'Saved.',
+  newCode: 'Code of a new package (capital letters, for example TEAM_DAY)', add: 'Add package',
 };

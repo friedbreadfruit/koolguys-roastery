@@ -2,6 +2,7 @@
 //   Shop:         quote, create_order, order_status, payment_ref
 //   Subscription: subscribe, waitlist, my_page, sub_payment_ref, claim_quote, claim_book,
 //                 claim_cancel, claim_payment_ref, telegram_code
+//   Enquiries:    enquiry (wholesale or event)
 //   Machines:     job (pg_cron), Telegram webhook (secret header)
 // All public writes come through here: validation, rate limit, then ONE database function.
 import { ApiError, clientIp, cors, json, normalisePhone } from "./lib/http.ts";
@@ -155,6 +156,30 @@ async function waitlist(body: Body, ip: string) {
   return r;
 }
 
+/** /wholesale and /events. The answers go to the leads table. Staff give prices on WhatsApp, not here. */
+async function enquiry(body: Body, ip: string) {
+  if (String(body.website ?? "") !== "") throw new ApiError("BAD_REQUEST");   // honeypot
+  const type = body.type === "wholesale" ? "wholesale" : body.type === "event" ? "event" : null;
+  if (!type) throw new ApiError("BAD_REQUEST");
+  const phone = normalisePhone(body.phone);
+  if (!phone) throw new ApiError("BAD_PHONE");
+  if (body.consent !== true) throw new ApiError("NO_CONSENT");
+  const key = String(body.idempotency_key ?? "");
+  if (!/^[A-Za-z0-9-]{16,80}$/.test(key)) throw new ApiError("BAD_IDEMPOTENCY_KEY");
+  await rateLimit(`enquiry:${ip}`, 5, 3600);
+
+  const s = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+  const answers = type === "wholesale"
+    ? { business: s(body.business, 120), area: s(body.area, 120), kg_per_month: s(body.kg_per_month, 8) }
+    : {
+      name: s(body.name, 120), package: s(body.package, 30), event_date: s(body.event_date, 10),
+      venue: s(body.venue, 200), guests: s(body.guests, 6), message: s(body.message, 1000),
+    };
+  const r = await rpc("submit_lead", { p: { type, idempotency_key: key, phone, consent: true, ...answers } });
+  background(dispatch());
+  return r;
+}
+
 async function myPage(body: Body, ip: string) {
   await rateLimit(`status:${ip}`, 120, 60);
   const page = await rpc("my_page", { p_token: linkToken(body) });
@@ -259,6 +284,7 @@ Deno.serve(async (req: Request) => {
       case "claim_cancel": return json(await claimCancel(body, ip));
       case "claim_payment_ref": return json(await typedRef("my_claim_ref", { p_claim: id(body.claim_id) }, body, ip));
       case "telegram_code": return json(await telegramCode(body, ip));
+      case "enquiry": return json(await enquiry(body, ip));
       case "job": return json(await job(body, req));
       default: throw new ApiError("BAD_REQUEST");
     }

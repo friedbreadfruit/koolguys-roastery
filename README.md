@@ -9,17 +9,17 @@ Stage 1 (shop, stock, POS) and Stage 2 (subscription) are built. The subscriptio
 
 | Part | Where | What it does |
 |---|---|---|
-| Web pages | `src/` (Astro, static) on Cloudflare Workers (static assets) | Shop, cart, order page, POS screens |
+| Web pages | `src/` (Astro, static) on Cloudflare Workers (static assets) | Shop, cart, order page, subscription, enquiry pages, POS screens |
 | Page text | `src/content/site.ts` | ALL text of the web pages |
 | Message text | `supabase/functions/api/lib/content.ts` | Emails, Telegram, API error text |
 | Public API | `supabase/functions/api/` (one Edge Function) | Validation, rate limit, then one database function |
 | Database | `supabase/migrations/` | Tables, stock ledger, all money and stock rules |
-| Tests | `tests/` | 70 database tests (one is a full backup and restore) + 2 browser tests |
+| Tests | `tests/` | 86 database tests (one is a full backup and restore) + 3 browser tests |
 
 Rules built into the database:
 - Each stock change is ONE Postgres function. Stock cannot go below zero. `stock_movements`, `allowance_ledger` and `audit_log` are append-only.
 - The browser never sends a price. `place_order` and `pos_sale` read prices from `products`.
-- Row Level Security is on for every table. The public key reads active products, `shop_catalog()` and `subscription_catalog()` only.
+- Row Level Security is on for every table. The public key reads active products, `shop_catalog()`, `subscription_catalog()` and `enquiry_catalog()` only.
 - Customers have no password. Private links: `SITE_URL/order/<token>` (one order) and `SITE_URL/my/<token>` (subscription). Only the token hash is stored.
 
 ## Run and test on a computer
@@ -38,6 +38,7 @@ Browser test of the subscription. It uses a LOCAL copy (Postgres, PostgREST, Den
 
 ```bash
 KG_POSTGREST=/path/to/postgrest KG_DENO=/path/to/deno node tests/e2e/stage2.e2e.mjs
+KG_POSTGREST=/path/to/postgrest KG_DENO=/path/to/deno node tests/e2e/stage3.e2e.mjs   # enquiry pages and leads
 ```
 
 Browser test of the shop. It writes to the LIVE project. Use it only before launch, then run `supabase/prelaunch_reset.sql`:
@@ -123,6 +124,17 @@ How it works:
 - A change of a plan or a setting applies to new plans only.
 - "Bags we owe" is money for coffee that you must still supply. Do not spend it as profit.
 
+## Enquiry pages (wholesale and events)
+
+`/wholesale` and `/events` save the answers in the `leads` table, then open WhatsApp with the answers filled in.
+
+- NO prices on these pages, in `enquiry_catalog()` or in `src/content/site.ts`. Staff send the wholesale plan and the event quotation on WhatsApp.
+- One form = one lead (`type` wholesale or event, `source` web, `status` new). The statuses are: new, contacted, sampled, won, lost.
+- Alerts for a new lead: Telegram staff group (type and `/pos/leads` link only) and an email to the shop mailbox (no phone number, no name of a person). The phone number is only in `/pos` > Leads.
+- Limits: 5 enquiries for each internet address in one hour, and 3 for each phone number in 24 hours.
+- The event packages are in the table `event_packages`. The owner changes them in `/pos` > Settings.
+- The first worker on a lead becomes its owner. Change the owner in the lead card.
+
 ## Connect the domain
 
 Done on 1 January 2027 for `koolguysroastery.com.my` and `www`.
@@ -160,6 +172,10 @@ Not done yet. Do it on the final domain, not on the `workers.dev` address.
 | Reissue or block a subscriber link | `/pos` > Claim > customer > New customer link / Block link |
 | Correct the email of a subscriber | `/pos` > Claim > customer > Change email (old links stop) |
 | Plans, discounts | `/pos` > Settings > Subscription plans |
+| Wholesale and event enquiries: status, owner, notes | `/pos` > Leads |
+| Event packages (name, text, hide) | `/pos` > Settings > Event packages. No prices there |
+| WhatsApp number of the enquiry pages | `/pos` > Settings > `enquiry_whatsapp` (digits, with 60 in front) |
+| Earliest event date | `/pos` > Settings > `event_min_days` |
 | DuitNow QR | Replace `public/duitnow-qr.png`, commit, push |
 | New product | SQL: `insert into products (sku, name, type, size_g, price_sen, subscribable, sort) values (...)`. `subscribable` = `true`: subscribers can take it. Change it later in Settings > "In the subscription" |
 
@@ -209,7 +225,7 @@ The free plan has no automatic backup. This export is the only one. Download a c
 | EasyParcel rates | Body of `getDeliveryFee()` in `lib/delivery.ts` |
 | WhatsApp notifications | `sendWhatsapp()` in `lib/adapters.ts`, then `notify_whatsapp_enabled` |
 | 6-month terms | `/pos` > Settings > `subscription_terms`: add `{"months": 6, "discount_pct": 4}`. No code change |
-| Stage 3 enquiry pages | The `leads` table exists (types `wholesale`, `event`, `waitlist`; source `web` or `staff`) |
+| A salesperson types in a wholesale lead | The same `leads` table: insert with `source` = `staff` (a new `pos_add_lead` function and a form in `/pos/leads`). `pos_update_lead` and the list already work for these rows |
 | Green bean stock | `roast_batches.green_lot` exists; add a `green_lots` table and a ledger |
 
 After every migration that adds a table or function, run `select public._lock_down();`. It removes the default access that Supabase gives to public roles.

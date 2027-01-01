@@ -42,6 +42,14 @@ export const errorText: Record<string, string> = {
   DATE_AFTER_EXPIRY: "This date is after the expiry date of your bags. Choose an earlier date.",
   CLAIM_LOCKED: "This booking cannot be cancelled online now. Contact us.",
   TELEGRAM_OFF: "Telegram reminders are not available yet.",
+  BAD_BUSINESS: "Enter the name of your cafe or business.",
+  BAD_AREA: "Enter your area, for example Kajang or Bangsar.",
+  BAD_KG: "Enter the estimated kilograms per month as a number, for example 10.",
+  BAD_PACKAGE: "Choose a package.",
+  BAD_EVENT_DATE: "Choose the date of your event.",
+  EVENT_TOO_SOON: "This date is too soon. Choose a later date, or WhatsApp us.",
+  BAD_VENUE: "Enter the venue or the area of your event.",
+  BAD_GUESTS: "Enter the number of guests as a number, for example 50.",
   RATE_LIMITED: "Too many tries. Wait some minutes and try again.",
   BAD_REQUEST: "The request is not valid.",
   SERVER_ERROR: "Something went wrong on our side. Try again.",
@@ -179,6 +187,20 @@ export function emailFor(event: string, ctx: Ctx): { subject: string; text: stri
   if (event === "email_test") {
     return { subject: "Test email from your shop system", text: `Email works. The shop can now send order messages.\n\nYou do not need to do anything.\n${ctx.site_url}` };
   }
+  // A new enquiry, to the shop mailbox. No phone number and no person's name: they are in /pos.
+  if (event === "lead_new") {
+    const p = ctx.payload ?? {};
+    const open = `\n\nOpen the leads list for the phone number:\n${ctx.site_url}/pos/leads/`;
+    return p.type === "wholesale"
+      ? {
+        subject: `New wholesale enquiry - ${p.business}`,
+        text: `New wholesale enquiry from the website.\n\nBusiness: ${p.business}\nArea: ${p.area}\nEstimate: ${p.kg_per_month} kg per month` + open,
+      }
+      : {
+        subject: `New event enquiry - ${p.package_name}, ${day(p.event_date)}`,
+        text: `New event enquiry from the website.\n\nPackage: ${p.package_name}\nDate: ${day(p.event_date)}\nVenue or area: ${p.venue}\nGuests: ${p.guests}` + open,
+      };
+  }
   if (ctx.subscription) return subscriptionEmail(event, ctx);
   if (ctx.customer_name) {
     const m = customerMessage(event, ctx);
@@ -257,6 +279,8 @@ export function telegramFor(event: string, ctx: Ctx): string | null {
       return `New bean subscription ${subNo(p.sub_no)}.\n${ctx.site_url}/pos/subscriptions/`;
     case "sub_ref_submitted":
       return `Payment reference submitted for ${subNo(p.sub_no)}. Check the bank and confirm.\n${ctx.site_url}/pos/subscriptions/`;
+    case "lead_new":
+      return `New ${p.type === "wholesale" ? "wholesale" : "event"} enquiry from the website.\n${ctx.site_url}/pos/leads/`;
     case "waitlist_joined":
       return `One more person on the subscription waitlist.\n${ctx.site_url}/pos/subscriptions/`;
     case "claim_booked":

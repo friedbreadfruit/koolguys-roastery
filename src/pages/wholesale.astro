@@ -1,0 +1,48 @@
+---
+import Base from '../layouts/Base.astro';
+import { wholesale as t, enquiry, cart } from '../content/site';
+---
+<Base title={t.title}>
+  <h1>{t.title}</h1>
+  <p>{t.intro}</p>
+  <p>{t.how}</p>
+  <div id="msg" aria-live="polite" tabindex="-1"></div>
+  <form id="form" novalidate>
+    <label for="business">{t.business}</label>
+    <input id="business" name="business" type="text" autocomplete="organization" required minlength="2" maxlength="120" />
+    <label for="area">{t.area}</label>
+    <input id="area" name="area" type="text" autocomplete="address-level2" required minlength="2" maxlength="120" aria-describedby="area-hint" />
+    <p class="hint" id="area-hint">{t.areaHint}</p>
+    <label for="phone">{enquiry.phone}</label>
+    <input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required aria-describedby="phone-hint" />
+    <p class="hint" id="phone-hint">{cart.phoneHint}</p>
+    <label for="kg">{t.kg}</label>
+    <input id="kg" name="kg" type="number" inputmode="decimal" min="1" max="20000" step="0.5" required aria-describedby="kg-hint" />
+    <p class="hint" id="kg-hint">{t.kgHint}</p>
+    <!-- Honeypot. A person does not see or fill this field. -->
+    <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off" /></div>
+    <label class="inline"><input type="checkbox" name="consent" id="consent" required /> <span>{enquiry.consent} <a href="/privacy/" target="_blank" rel="noopener">{cart.consentLink}</a>.</span></label>
+    <p id="error" class="bad" role="alert"></p>
+    <p><button type="submit">{enquiry.submit}</button></p>
+  </form>
+</Base>
+
+<script>
+  import { $, normalisePhone } from '../lib/client';
+  import { connect, loadCatalog, waLink } from '../lib/enquiry';
+  import { wholesale as t } from '../content/site';
+
+  const form = $<HTMLFormElement>('#form');
+  const v = (n: string) => (form.elements.namedItem(n) as HTMLInputElement).value.trim();
+  let whatsapp: string | undefined;
+  loadCatalog().then((c) => { whatsapp = c?.whatsapp; });
+
+  connect({
+    type: 'wholesale', form,
+    answers: () => ({ business: v('business'), area: v('area'), phone: v('phone'), kg_per_month: v('kg') }),
+    link: () => waLink(whatsapp, t.waIntro, [
+      [t.waLabels.business, v('business')], [t.waLabels.area, v('area')],
+      [t.waLabels.phone, normalisePhone(v('phone')) ?? v('phone')], [t.waLabels.kg, v('kg')],
+    ]),
+  });
+</script>

@@ -10,9 +10,9 @@ import pg from 'pg';
 const TABLES = [
   'products', 'staff', 'settings', 'delivery_zones', 'delivery_zone_ranges', 'customers', 'orders', 'order_items',
   'roast_batches', 'stock_movements', 'plans', 'subscriptions', 'allowance_grants', 'claims', 'claim_items',
-  'allowance_ledger', 'leads', 'access_tokens', 'audit_log', 'notifications_log',
+  'allowance_ledger', 'leads', 'event_packages', 'access_tokens', 'audit_log', 'notifications_log',
 ];
-const SETUP = ['settings', 'plans', 'products', 'delivery_zone_ranges', 'delivery_zones'];   // rows that the migrations or the seed made
+const SETUP = ['settings', 'plans', 'products', 'delivery_zone_ranges', 'delivery_zones', 'event_packages'];   // rows that the migrations or the seed made
 const NUMBERS = [['order_no_seq', 'orders', 'order_no'], ['subscription_no_seq', 'subscriptions', 'sub_no'], ['claim_no_seq', 'claims', 'claim_no']];
 
 /** CSV text -> rows of cells. An empty cell is null; "" is an empty text. */

@@ -6,7 +6,7 @@ const TABLES = [
   "products", "roast_batches", "stock_movements", "customers", "orders", "order_items",
   "access_tokens", "settings", "delivery_zones", "delivery_zone_ranges", "staff",
   "notifications_log", "audit_log",
-  "plans", "subscriptions", "allowance_grants", "allowance_ledger", "claims", "claim_items", "leads",
+  "plans", "subscriptions", "allowance_grants", "allowance_ledger", "claims", "claim_items", "leads", "event_packages",
 ];
 const BUCKET = "backups";
 const KEEP_DAYS = 14;

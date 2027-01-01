@@ -1,0 +1,67 @@
+---
+import Base from '../layouts/Base.astro';
+import { events as t, enquiry, cart } from '../content/site';
+---
+<Base title={t.title}>
+  <h1>{t.title}</h1>
+  <p>{t.intro}</p>
+  <p>{t.how}</p>
+  <h2>{t.packagesTitle}</h2>
+  <div id="packages" class="cards"><p>{enquiry.loading}</p></div>
+  <div id="msg" aria-live="polite" tabindex="-1"></div>
+  <form id="form" hidden novalidate>
+    <label for="name">{t.name}</label>
+    <input id="name" name="name" type="text" autocomplete="name" required maxlength="120" />
+    <label for="phone">{enquiry.phone}</label>
+    <input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required aria-describedby="phone-hint" />
+    <p class="hint" id="phone-hint">{cart.phoneHint}</p>
+    <label for="package">{t.package}</label>
+    <select id="package" name="package" required></select>
+    <label for="date">{t.date}</label>
+    <input id="date" name="date" type="date" required aria-describedby="date-hint" />
+    <p class="hint" id="date-hint"></p>
+    <label for="venue">{t.venue}</label>
+    <input id="venue" name="venue" type="text" required minlength="2" maxlength="200" />
+    <label for="guests">{t.guests}</label>
+    <input id="guests" name="guests" type="number" inputmode="numeric" min="1" max="20000" step="1" required />
+    <label for="message">{t.message}</label>
+    <textarea id="message" name="message" rows="4" maxlength="1000"></textarea>
+    <!-- Honeypot. A person does not see or fill this field. -->
+    <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off" /></div>
+    <label class="inline"><input type="checkbox" name="consent" id="consent" required /> <span>{enquiry.consent} <a href="/privacy/" target="_blank" rel="noopener">{cart.consentLink}</a>.</span></label>
+    <p id="error" class="bad" role="alert"></p>
+    <p><button type="submit">{enquiry.submit}</button></p>
+  </form>
+</Base>
+
+<script>
+  import { el, $, show, dayText, normalisePhone } from '../lib/client';
+  import { connect, loadCatalog, waLink } from '../lib/enquiry';
+  import { events as t } from '../content/site';
+
+  const form = $<HTMLFormElement>('#form');
+  const v = (n: string) => (form.elements.namedItem(n) as HTMLInputElement).value.trim();
+
+  loadCatalog().then((cat) => {
+    if (!cat) return show($('#packages'), el('p', { class: 'bad' }, t.loadError));
+    if (!cat.packages.length) return show($('#packages'), el('p', {}, t.none));
+    show($('#packages'), ...cat.packages.map((p) => el('article', { class: 'card' }, el('h3', {}, p.name), el('p', {}, p.description))));
+    const pick = $<HTMLSelectElement>('#package');
+    const wanted = new URLSearchParams(location.search).get('package');
+    show(pick, ...cat.packages.map((p) => el('option', { value: p.code, selected: p.code === wanted }, p.name)));
+    const date = $<HTMLInputElement>('#date');
+    date.min = cat.event_first_date;
+    $('#date-hint').textContent = t.dateHint(cat.event_min_days, dayText(cat.event_first_date));
+    form.hidden = false;
+
+    connect({
+      type: 'event', form,
+      answers: () => ({ name: v('name'), phone: v('phone'), package: v('package'), event_date: v('date'), venue: v('venue'), guests: v('guests'), message: v('message') }),
+      link: () => waLink(cat.whatsapp, t.waIntro, [
+        [t.waLabels.name, v('name')], [t.waLabels.phone, normalisePhone(v('phone')) ?? v('phone')],
+        [t.waLabels.package, pick.selectedOptions[0]?.textContent ?? ''], [t.waLabels.date, v('date') ? dayText(v('date')) : ''],
+        [t.waLabels.venue, v('venue')], [t.waLabels.guests, v('guests')], [t.waLabels.message, v('message').replace(/\s+/g, ' ')],
+      ]),
+    });
+  });
+</script>

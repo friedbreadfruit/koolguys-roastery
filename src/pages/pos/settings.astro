@@ -1,6 +1,6 @@
 ---
 import Pos from '../../layouts/Pos.astro';
-import { pos } from '../../content/site';
+import { pos, posPackages as pk } from '../../content/site';
 const t = pos.settings;
 ---
 <Pos title={t.title}>
@@ -16,6 +16,11 @@ const t = pos.settings;
   <p class="hint">{t.plansHint}</p>
   <div class="table-wrap"><table><thead><tr><th></th><th>{t.planBags}</th><th>{t.planDiscount}</th><th></th><th></th></tr></thead><tbody id="plans"></tbody></table></div>
 
+  <h2>{pk.title}</h2>
+  <p class="hint">{pk.hint}</p>
+  <div class="table-wrap"><table><thead><tr><th>{pk.name}</th><th>{pk.description}</th><th>{pk.sort}</th><th></th><th></th></tr></thead><tbody id="packages"></tbody></table></div>
+  <form id="new-package" class="row"><label for="new-code">{pk.newCode}</label><input id="new-code" type="text" pattern="[A-Z0-9_]{2,30}" required style="max-width:14rem" /><button type="submit" class="secondary">{pk.add}</button></form>
+
   <h2>{t.rulesTitle}</h2>
   <p class="hint">{t.rulesHint}</p>
   <div class="table-wrap"><table><tbody id="rules"></tbody></table></div>
@@ -24,7 +29,7 @@ const t = pos.settings;
 <script>
   import { supabase, el, $, show } from '../../lib/client';
   import { requireStaff, call, flash } from '../../lib/pos';
-  import { pos } from '../../content/site';
+  import { pos, posPackages as pk } from '../../content/site';
   const t = pos.settings;
 
   const toSen = (s: string) => (s.trim() === '' ? null : Math.round(Number(s) * 100));
@@ -32,11 +37,12 @@ const t = pos.settings;
   const validMoney = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
 
   async function load() {
-    const [{ data: products }, { data: zones }, { data: rules }, { data: plans }] = await Promise.all([
+    const [{ data: products }, { data: zones }, { data: rules }, { data: plans }, { data: packages }] = await Promise.all([
       supabase.from('products').select('*').order('sort'),
       supabase.from('delivery_zones').select('*').order('sort'),
       supabase.from('settings').select('*').order('key'),
       supabase.from('plans').select('*').order('sort'),
+      supabase.from('event_packages').select('*').order('sort'),
     ]);
 
     show($('#products'), ...(products ?? []).map((p) => {
@@ -75,6 +81,19 @@ const t = pos.settings;
         } }, t.save)));
     }));
 
+    show($('#packages'), ...(packages ?? []).map((p) => {
+      const name = el('input', { type: 'text', value: p.name, maxLength: 80, 'aria-label': `${pk.name} ${p.code}` });
+      const desc = el('textarea', { value: p.description, rows: 2, maxLength: 600, 'aria-label': `${pk.description} ${p.code}` });
+      const sort = el('input', { type: 'number', step: 1, value: p.sort, 'aria-label': `${pk.sort} ${p.code}`, style: 'max-width:6rem' });
+      const active = el('input', { type: 'checkbox', checked: p.active });
+      return el('tr', {}, el('td', {}, name, el('br'), el('span', { class: 'muted' }, p.code)), el('td', {}, desc), el('td', {}, sort),
+        el('td', {}, el('label', { class: 'inline' }, active, pk.active)),
+        el('td', {}, el('button', { type: 'button', onclick: async () => {
+          await call('pos_set_event_package', { p_code: p.code, p_patch: { name: name.value, description: desc.value, sort: Math.round(Number(sort.value) || 0), active: active.checked } });
+          flash(pk.saved);   // no reload: the other rows can have changes that are not saved
+        } }, pk.save)));
+    }));
+
     show($('#rules'), ...(rules ?? []).map((s) => {
       const input = el('input', { type: 'text', value: JSON.stringify(s.value), 'aria-label': s.key });
       return el('tr', {}, el('td', {}, el('strong', {}, s.key), el('br'), el('span', { class: 'muted' }, s.description ?? '')),
@@ -91,5 +110,13 @@ const t = pos.settings;
   requireStaff().then((me) => {
     if (me.role !== 'owner') return show($('main'), el('h1', {}, t.title), el('p', { class: 'bad' }, t.ownerOnly));
     load();
+    $<HTMLFormElement>('#new-package').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const code = $<HTMLInputElement>('#new-code');
+      // A new package starts hidden: the owner writes the text first, then ticks "Active".
+      await call('pos_set_event_package', { p_code: code.value.trim(), p_patch: { name: code.value.trim(), active: false } });
+      code.value = '';
+      await load();
+    });
   });
 </script>

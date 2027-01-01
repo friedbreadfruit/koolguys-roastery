@@ -1,0 +1,75 @@
+---
+import Pos from '../../layouts/Pos.astro';
+import { posLeads as t } from '../../content/site';
+---
+<Pos title={t.title}>
+  <div class="row" id="types"></div>
+  <div class="row" id="statuses"></div>
+  <p><button type="button" class="secondary" id="refresh">{t.refresh}</button> <span id="count" class="muted"></span></p>
+  <div id="list"></div>
+</Pos>
+
+<script>
+  import { supabase, el, $, show, dateTime, dayText } from '../../lib/client';
+  import { requireStaff, call, flash } from '../../lib/pos';
+  import { posLeads as t } from '../../content/site';
+
+  let type = 'all', status = 'open';
+  let staff: { user_id: string; name: string; active: boolean }[] = [];
+  const OPEN = ['new', 'contacted', 'sampled'];
+
+  function buttons(box: string, names: Record<string, string>, current: () => string, pick: (k: string) => void) {
+    show($(box), ...Object.entries(names).map(([k, label]) => el('button', {
+      type: 'button', class: k === current() ? '' : 'secondary', 'aria-pressed': String(k === current()),
+      onclick: () => { pick(k); draw(); load(); },
+    }, label)));
+  }
+  function draw() {
+    buttons('#types', t.types, () => type, (k) => { type = k; });
+    buttons('#statuses', t.statuses, () => status, (k) => { status = k; });
+  }
+
+  function card(l: any) {
+    const p = l.payload ?? {};
+    const who = p.business ?? p.name ?? '';
+    const rows = Object.entries(t.fields).filter(([k]) => p[k] !== undefined && p[k] !== null && p[k] !== '')
+      .map(([k, label]) => el('tr', {}, el('th', { scope: 'row' }, label), el('td', {}, k === 'event_date' ? dayText(String(p[k])) : String(p[k]))));
+    const st = el('select', { 'aria-label': t.status }, ...Object.entries(t.statusName).map(([k, label]) => el('option', { value: k, selected: k === l.status }, label)));
+    const own = el('select', { 'aria-label': t.owner },
+      !l.owner_staff_id && el('option', { value: '', selected: true }, t.noOwner),
+      ...staff.filter((s) => s.active || s.user_id === l.owner_staff_id).map((s) => el('option', { value: s.user_id, selected: s.user_id === l.owner_staff_id }, s.name)));
+    const notes = el('textarea', { rows: 3, maxLength: 2000, value: l.notes ?? '', 'aria-label': t.notes });
+    const digits = String(p.phone ?? '').replace(/\D/g, '');
+    return el('article', { class: 'order' },
+      el('p', {}, el('span', { class: 'tag' }, t.typeName[l.type] ?? l.type), ' ', el('strong', {}, who), ` · ${dateTime(l.created_at)} · ${t.source[l.source] ?? l.source}`),
+      el('div', { class: 'table-wrap' }, el('table', {}, el('tbody', {}, ...rows))),
+      digits && el('p', {}, el('a', { href: `https://wa.me/${digits}?text=${encodeURIComponent(t.waHello(who))}`, target: '_blank', rel: 'noopener' }, t.whatsapp)),
+      el('div', { class: 'split' },
+        el('div', {}, el('label', {}, t.status, st), el('label', {}, t.owner, own)),
+        el('div', {}, el('label', {}, t.notes, notes))),
+      el('p', {}, el('button', { type: 'button', onclick: async () => {
+        try {
+          await call('pos_update_lead', { p_lead: l.id, p_status: st.value, p_notes: notes.value, p_owner: own.value || null });
+          flash(t.saved);
+          await load();
+        } catch { /* call() shows the error */ }
+      } }, t.save)));
+  }
+
+  async function load() {
+    let q = supabase.from('leads').select('*').order('created_at', { ascending: false }).limit(300);
+    if (type !== 'all') q = q.eq('type', type);
+    if (status === 'open') q = q.in('status', OPEN); else if (status !== 'all') q = q.eq('status', status);
+    const { data, error } = await q;
+    if (error) return flash(error.message, true);
+    $('#count').textContent = t.count(data?.length ?? 0);
+    show($('#list'), ...(data?.length ? data.map(card) : [el('p', {}, t.none)]));
+  }
+
+  requireStaff().then(async () => {
+    const { data } = await supabase.from('staff').select('user_id, name, active').order('name');
+    staff = data ?? [];
+    draw(); load();
+    $('#refresh').addEventListener('click', load);
+  });
+</script>
