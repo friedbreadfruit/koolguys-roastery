@@ -67,7 +67,7 @@ To remove access: `update public.staff set active = false where ...`.
 
 ## Cloudflare hosting (Workers, static assets)
 
-Live address: https://koolguys-roastery.ariffhelmy98.workers.dev (free plan).
+Live address: https://koolguysroastery.com.my (domain at Exabytes, DNS at Cloudflare, free plan). The old address https://koolguys-roastery.ariffhelmy98.workers.dev stays on for links that were sent before.
 
 1. Cloudflare > Workers & Pages > project `koolguys-roastery` is connected to this repo, branch `main`.
    Each push to `main` builds (`npm run build`) and deploys (`npx wrangler deploy`, config in `wrangler.jsonc`).
@@ -125,7 +125,9 @@ How it works:
 
 ## Connect the domain
 
-1. Cloudflare > the Worker > Domains > Add Domain > `koolguysroastery.com.my`. The domain must use Cloudflare DNS (move the nameservers to Cloudflare first).
+Done on 1 January 2027 for `koolguysroastery.com.my` and `www`.
+
+1. The domain uses the Cloudflare nameservers. `wrangler.jsonc` > `routes` connects it at each deploy.
 2. `/pos` > Settings > `site_url` = `"https://koolguysroastery.com.my"`. All customer links use this one value.
 3. Email DNS (SPF, DKIM, DMARC) is needed only when you move from Gmail to a provider that sends from the domain. The provider shows the exact records.
 
